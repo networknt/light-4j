@@ -31,7 +31,9 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
 
     private static final long serialVersionUID = -8672117787651310382L;
 
-    private static final Object PRESENT = new Object();
+    private enum Present { INSTANCE }
+
+    private static final Object PRESENT = Present.INSTANCE;
 
     /** Internal map for storing set elements */
     private final ConcurrentMap<E, Object> map;
