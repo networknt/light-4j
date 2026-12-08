@@ -27,7 +27,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
 /**
- * ConcurrentHashSet implementation
+ * ConcurrentHashSet implementation. Null elements are not permitted.
  *
  * @param <E> element
  */
@@ -60,10 +60,21 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
 
     @Serial
     private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
-        in.defaultReadObject();
+        try {
+            in.defaultReadObject();
+        } catch (ClassCastException e) {
+            InvalidObjectException invalid = new InvalidObjectException("Invalid backing map");
+            invalid.initCause(e);
+            throw invalid;
+        }
         if (map == null || map.getClass() != ConcurrentHashMap.class) {
             throw new InvalidObjectException("Invalid backing map");
         }
+    }
+
+    @Serial
+    private void readObjectNoData() throws InvalidObjectException {
+        throw new InvalidObjectException("Stream data required");
     }
 
     /**
@@ -101,10 +112,11 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
     /**
      * Returns <i>true</i> if this set contains the specified element. More formally, returns
      * <i>true</i> if and only if this set contains an element <i>e</i> such that
-     * <i>(o==null&nbsp;?&nbsp;e==null&nbsp;:&nbsp;o.equals(e))</i>.
+     * <i>o.equals(e)</i>.
      *
      * @param o element whose presence in this set is to be tested
      * @return <i>true</i> if this set contains the specified element
+     * @throws NullPointerException if the specified element is null
      */
     @Override
     public boolean contains(Object o) {
@@ -114,11 +126,12 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
     /**
      * Adds the specified element to this set if it is not already present. More formally, adds the
      * specified element <i>e</i> to this set if this set contains no element <i>e2</i> such
-     * that <i>(e==null&nbsp;?&nbsp;e2==null&nbsp;:&nbsp;e.equals(e2))</i>. If this set already
+     * that <i>e.equals(e2)</i>. If this set already
      * contains the element, the call leaves the set unchanged and returns <i>false</i>.
      *
      * @param e element to be added to this set
      * @return <i>true</i> if this set did not already contain the specified element
+     * @throws NullPointerException if the specified element is null
      */
     @Override
     public boolean add(E e) {
@@ -127,13 +140,14 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
 
     /**
      * Removes the specified element from this set if it is present. More formally, removes an
-     * element <i>e</i> such that <i>(o==null&nbsp;?&nbsp;e==null&nbsp;:&nbsp;o.equals(e))</i>,
+     * element <i>e</i> such that <i>o.equals(e)</i>,
      * if this set contains such an element. Returns <i>true</i> if this set contained the element
      * (or equivalently, if this set changed as a result of the call). (This set will not contain
      * the element once the call returns.)
      *
      * @param o object to be removed from this set, if present
      * @return <i>true</i> if the set contained the specified element
+     * @throws NullPointerException if the specified element is null
      */
     @Override
     public boolean remove(Object o) {
