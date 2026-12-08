@@ -15,6 +15,10 @@
  */
 package com.networknt.utility;
 
+import java.io.IOException;
+import java.io.InvalidObjectException;
+import java.io.ObjectInputStream;
+import java.io.Serial;
 import java.util.AbstractSet;
 import java.util.ConcurrentModificationException;
 import java.util.Iterator;
@@ -31,6 +35,7 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
 
     private static final long serialVersionUID = -8672117787651310382L;
 
+    // The enum class and constant names are part of the serialized form. Do not rename them.
     private enum Present { INSTANCE }
 
     private static final Object PRESENT = Present.INSTANCE;
@@ -51,6 +56,14 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
      */
     public ConcurrentHashSet(int initialCapacity) {
         map = new ConcurrentHashMap<E, Object>(initialCapacity);
+    }
+
+    @Serial
+    private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+        in.defaultReadObject();
+        if (map == null || map.getClass() != ConcurrentHashMap.class) {
+            throw new InvalidObjectException("Invalid backing map");
+        }
     }
 
     /**
@@ -124,7 +137,7 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
      */
     @Override
     public boolean remove(Object o) {
-        return map.remove(o) == PRESENT;
+        return map.remove(o) != null;
     }
 
     /**
