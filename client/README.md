@@ -171,3 +171,24 @@ For the https request, client.yml config provide three options for client trust 
 * [Getting Started](https://doc.networknt.com/concern/client/) to learn core concepts
 * [Sample](https://doc.networknt.com/tutorial/rest/openapi/servicemesher/#light-4j-servicemesher-client-module-call-example) with some example code for client module usage
 * [Configuration](https://doc.networknt.com/tutorial/client/configuration/#clientyml) for  configuration details
+
+
+### Outbound TLS password files
+
+Set the applicable JVM system properties to paths of protected UTF-8 secret files
+for the `Http2Client` TLS context:
+
+| System property | Credential |
+| --- | --- |
+| `networknt.light4j.client.keyStorePasswordFile` | Client keystore password |
+| `networknt.light4j.client.keyPasswordFile` | Client private-key password |
+| `networknt.light4j.client.trustStorePasswordFile` | Configured client truststore password |
+| `networknt.light4j.client.defaultTrustStorePasswordFile` | Default truststore password |
+
+Keep the store paths and TLS loading flags configured as before. Each file takes
+precedence over its corresponding legacy credential. Remove the real password
+from client configuration or the applicable JSSE password property once that
+deployment uses a file. Files allow up to 4096 bytes, and whitespace is preserved
+exactly. An unreadable, oversized, or invalid UTF-8 file fails TLS initialization.
+The loader clears its own temporary buffers after use. TLS providers can retain
+their own copies.
