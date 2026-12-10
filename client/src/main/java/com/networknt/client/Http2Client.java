@@ -64,7 +64,6 @@ import org.xnio.channels.StreamSinkChannel;
 import org.xnio.ssl.XnioSsl;
 
 import javax.net.ssl.*;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
@@ -73,6 +72,7 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.*;
@@ -1430,32 +1430,35 @@ public class Http2Client {
      * @throws Exception if an error occurs during loading
      */
     public  static  TrustManager[] loadDefaultTrustStore() throws Exception {
-        Path location = null;
+        Path location;
         char[] configuredPassword = null; // selected below without copying config into a String
         String password = "changeit"; //default value for cacerts, we can override it from config
         TlsConfig tlsConfig = ClientConfig.get().getTls();
         if(tlsConfig != null &&  tlsConfig.getDefaultCertPassword() != null) {
             configuredPassword = tlsConfig.getDefaultCertPassword();
         }
+        String passwordFile = System.getProperty(DEFAULT_TRUST_STORE_PASSWORD_FILE);
         String locationProperty = System.getProperty(TRUST_STORE_PROPERTY);
         if (!StringUtils.isEmpty(locationProperty)) {
-            Path p = Paths.get(locationProperty);
-            File f = p.toFile();
-            if (f.exists() && f.isFile() && f.canRead()) {
-                location = p;
+            try {
+                location = Paths.get(locationProperty);
+            } catch (InvalidPathException e) {
+                throw new IOException("Invalid path in " + TRUST_STORE_PROPERTY);
             }
-        }  else {
+            if (!Files.isRegularFile(location) || !Files.isReadable(location)) {
+                throw new IOException("Explicit " + TRUST_STORE_PROPERTY + " must point to a readable file");
+            }
+        } else {
             String javaHome = System.getProperty("java.home");
             location = Paths.get(javaHome, "lib", "security", "jssecacerts");
             if (!location.toFile().exists()) {
                 location = Paths.get(javaHome, "lib", "security", "cacerts");
             }
-        }
-        String passwordFile = System.getProperty(DEFAULT_TRUST_STORE_PASSWORD_FILE);
-        if (location == null || !location.toFile().exists()) {
-            if (passwordFile != null) throw new IOException("TLS password file requires a readable default truststore");
-            logger.warn("Cannot find system default trust store");
-            return null;
+            if (!Files.exists(location)) {
+                if (passwordFile != null) throw new IOException("TLS password file requires a readable default truststore");
+                logger.warn("Cannot find system default trust store");
+                return null;
+            }
         }
 
         String trustStorePass = passwordFile == null ? System.getProperty(TRUST_STORE_PASSWORD_PROPERTY) : null;

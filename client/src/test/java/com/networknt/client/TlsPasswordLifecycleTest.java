@@ -79,6 +79,34 @@ class TlsPasswordLifecycleTest {
     }
 
     @Test
+    void explicitMissingOrNonFileTrustStoreFailsContextInitialization(@TempDir Path directory) throws Exception {
+        String trustStoreProperty = Http2Client.TRUST_STORE_PROPERTY;
+        String fileProperty = Http2Client.DEFAULT_TRUST_STORE_PASSWORD_FILE;
+        String previousTrustStore = System.getProperty(trustStoreProperty);
+        String previousPasswordFile = System.getProperty(fileProperty);
+        TlsConfig config = ClientConfig.get().getTls();
+        Field loadDefaultTrust = TlsConfig.class.getDeclaredField("loadDefaultTrustStore");
+        loadDefaultTrust.setAccessible(true);
+        Object previousLoadDefaultTrust = loadDefaultTrust.get(config);
+        try {
+            loadDefaultTrust.set(config, true);
+            System.clearProperty(fileProperty);
+            for (Path invalid : new Path[]{directory.resolve("missing"), directory}) {
+                System.setProperty(trustStoreProperty, invalid.toString());
+                IOException failure = assertThrows(IOException.class, Http2Client::createSSLContext);
+                IOException cause = assertInstanceOf(IOException.class, failure.getCause());
+                assertTrue(cause.getMessage().contains(trustStoreProperty));
+            }
+        } finally {
+            loadDefaultTrust.set(config, previousLoadDefaultTrust);
+            if (previousTrustStore == null) System.clearProperty(trustStoreProperty);
+            else System.setProperty(trustStoreProperty, previousTrustStore);
+            if (previousPasswordFile == null) System.clearProperty(fileProperty);
+            else System.setProperty(fileProperty, previousPasswordFile);
+        }
+    }
+
+    @Test
     void defaultTrustLoadPreservesBorrowedPasswordAndSystemPropertyPrecedence(@TempDir Path directory) throws Exception {
         String[] properties = {"javax.net.ssl.trustStore", "javax.net.ssl.trustStorePassword", "javax.net.ssl.trustStoreType",
                 Http2Client.DEFAULT_TRUST_STORE_PASSWORD_FILE};
