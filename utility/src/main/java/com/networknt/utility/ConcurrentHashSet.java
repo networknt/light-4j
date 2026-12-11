@@ -20,7 +20,6 @@ import java.io.InvalidObjectException;
 import java.io.ObjectInputStream;
 import java.io.Serial;
 import java.util.AbstractSet;
-import java.util.ConcurrentModificationException;
 import java.util.Iterator;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -63,7 +62,7 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
         try {
             in.defaultReadObject();
         } catch (ClassCastException e) {
-            InvalidObjectException invalid = new InvalidObjectException("Invalid backing map");
+            InvalidObjectException invalid = new InvalidObjectException("Invalid ConcurrentHashSet stream");
             invalid.initCause(e);
             throw invalid;
         }
@@ -79,10 +78,9 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
 
     /**
      * Returns an iterator over the elements in this set. The elements are returned in no particular
-     * order.
+     * order. The iterator is weakly consistent.
      *
      * @return an Iterator over the elements in this set
-     * @see ConcurrentModificationException
      */
     @Override
     public Iterator<E> iterator() {

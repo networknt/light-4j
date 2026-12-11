@@ -37,13 +37,17 @@ JAVA
 generate_set() {
     local revision=$1 filename=$2 mode=$3
     mkdir -p "$work/$revision"
-    git -C "$root" show "$revision:$source_path" > "$work/ConcurrentHashSet.java"
+    if [[ "$revision" == working-tree ]]; then
+        cp "$root/$source_path" "$work/ConcurrentHashSet.java"
+    else
+        git -C "$root" show "$revision:$source_path" > "$work/ConcurrentHashSet.java"
+    fi
     "$javac_bin" -d "$work/$revision" "$work/ConcurrentHashSet.java" "$work/GenerateFixture.java"
     "$java_bin" -cp "$work/$revision" GenerateFixture "$output/$filename" "$mode"
 }
 
 generate_set ab14cbdd4a023ada3cd4c07a97b8a11b55f9f3e1 concurrent-hash-set-empty-ab14cbd.ser empty
-generate_set 3044061482aea060748eee8edb338394f5cf41e5 concurrent-hash-set-nonempty-3044061.ser nonempty
+generate_set working-tree concurrent-hash-set-nonempty-v1.ser nonempty
 
 cat > "$work/ConcurrentHashSetLegacySubclass.java" <<'JAVA'
 package com.networknt.utility;

@@ -69,7 +69,7 @@ class ConcurrentHashSetTest {
     void readsPreviouslySerializedNonEmptySet() throws Exception {
         @SuppressWarnings("unchecked")
         Set<String> restored = assertInstanceOf(ConcurrentHashSet.class,
-                readFixture("concurrent-hash-set-nonempty-3044061.ser"));
+                readFixture("concurrent-hash-set-nonempty-v1.ser"));
         assertEquals(Set.of("alpha", "beta"), restored);
         assertTrue(restored.remove("alpha"));
         assertTrue(restored.add("gamma"));
