@@ -16,21 +16,20 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TlsPasswordLifecycleTest {
-    private Field configNameField;
     private String previousConfigName;
 
     @BeforeEach
     void selectDefaultClientConfiguration() throws Exception {
         // Other client tests select named configurations through this shared static field.
-        configNameField = ClientConfig.class.getDeclaredField("configName");
+        Field configNameField = ClientConfig.class.getDeclaredField("configName");
         configNameField.setAccessible(true);
         previousConfigName = (String) configNameField.get(null);
-        configNameField.set(null, "client");
+        ClientConfig.get(ClientConfig.CONFIG_NAME);
     }
 
     @AfterEach
-    void restoreClientConfigurationSelection() throws Exception {
-        configNameField.set(null, previousConfigName);
+    void restoreClientConfigurationSelection() {
+        ClientConfig.get(previousConfigName);
     }
 
     @Test
