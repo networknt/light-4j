@@ -64,7 +64,6 @@ import org.xnio.channels.StreamSinkChannel;
 import org.xnio.ssl.XnioSsl;
 
 import javax.net.ssl.*;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UnsupportedEncodingException;
@@ -73,6 +72,7 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.nio.ByteBuffer;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.security.*;
@@ -143,17 +143,14 @@ public class Http2Client {
      * The scheme for TLS connections.
      */
     public static final String TLS = "tls";
-    static final String LOAD_TRUST_STORE = "loadTrustStore";
-    static final String LOAD_KEY_STORE = "loadKeyStore";
-    static final String LOAD_DEFAULT_TRUST = "loadDefaultTrustStore";
-    static final String TRUST_STORE = "trustStore";
     static final String TRUST_STORE_PASS = "trustStorePass";
     static final String DEFAULT_CERT_PASS = "defaultCertPassword";
-    static final String KEY_STORE = "keyStore";
-    static final String KEY_STORE_PASS = "keyStorePass";
     static final String KEY_PASS = "keyPass";
-    static final String TLS_VERSION = "tlsVersion";
     static final String KEY_STORE_PROPERTY = "javax.net.ssl.keyStore";
+    static final String KEY_STORE_PASSWORD_FILE = "networknt.light4j.client.keyStorePasswordFile";
+    static final String KEY_PASSWORD_FILE = "networknt.light4j.client.keyPasswordFile";
+    static final String TRUST_STORE_PASSWORD_FILE = "networknt.light4j.client.trustStorePasswordFile";
+    static final String DEFAULT_TRUST_STORE_PASSWORD_FILE = "networknt.light4j.client.defaultTrustStorePasswordFile";
     static final String KEY_STORE_PASSWORD_PROPERTY = "javax.net.ssl.keyStorePassword";
     static final String TRUST_STORE_PROPERTY = "javax.net.ssl.trustStore";
     static final String TRUST_STORE_PASSWORD_PROPERTY = "javax.net.ssl.trustStorePassword";
@@ -1298,35 +1295,39 @@ public class Http2Client {
      * @return SSLContext
      * @throws IOException IOException
      */
-    @SuppressWarnings("unchecked")
-	public static SSLContext createSSLContext() throws IOException {
+    public static SSLContext createSSLContext() throws IOException {
         SSLContext sslContext = null;
         KeyManager[] keyManagers = null;
-        Map<String, Object> tlsMap = ClientConfig.get().getTlsConfig();
-        if(tlsMap != null) {
+        TlsConfig tls = ClientConfig.get().getTls();
+        if(tls != null) {
             try {
                 // load key store for client certificate if two way ssl is used.
-                Boolean loadKeyStore = tlsMap.get(LOAD_KEY_STORE) == null ? false : Config.loadBooleanValue(LOAD_KEY_STORE, tlsMap.get(LOAD_KEY_STORE));
-                if (loadKeyStore != null && loadKeyStore) {
+                if (tls.isLoadKeyStore()) {
                     String keyStoreName = System.getProperty(KEY_STORE_PROPERTY);
-                    String keyStorePass = System.getProperty(KEY_STORE_PASSWORD_PROPERTY);
-                    if (keyStoreName != null && keyStorePass != null) {
-                        if(logger.isInfoEnabled()) logger.info("Loading key store from system property at " + Encode.forJava(keyStoreName));
-                    } else {
-                        keyStoreName = (String) tlsMap.get(KEY_STORE);
-                        keyStorePass = (String) tlsMap.get(KEY_STORE_PASS);
-                        if(keyStorePass == null) {
-                            logger.error(new Status(CONFIG_PROPERTY_MISSING, KEY_STORE_PASS, "client.yml").toString());
-                        }
-                        if(logger.isInfoEnabled()) logger.info("Loading key store from config at " + Encode.forJava(keyStoreName));
+                    String storePasswordFile = System.getProperty(KEY_STORE_PASSWORD_FILE);
+                    String keyPasswordFile = System.getProperty(KEY_PASSWORD_FILE);
+                    String systemPassword = storePasswordFile == null
+                            ? System.getProperty(KEY_STORE_PASSWORD_PROPERTY) : null;
+                    boolean systemStore = keyStoreName != null && (systemPassword != null || storePasswordFile != null);
+                    if (!systemStore) {
+                        keyStoreName = tls.getKeyStore();
+                        systemPassword = null;
                     }
-                    if (keyStoreName != null && keyStorePass != null) {
-                        String keyPass = (String) tlsMap.get(KEY_PASS);
-                        if(keyPass == null) {
-                            logger.error(new Status(CONFIG_PROPERTY_MISSING, KEY_PASS, "client.yml").toString());
+                    char[] configuredPassword = systemStore || storePasswordFile != null ? null : tls.getKeyStorePass();
+                    boolean hasPassword = storePasswordFile != null || systemPassword != null || configuredPassword != null;
+                    if ((storePasswordFile != null || keyPasswordFile != null) && (keyStoreName == null || !hasPassword)) {
+                        throw new IOException("TLS password files require a configured client keystore and store password source");
+                    }
+                    if (keyStoreName != null && hasPassword) {
+                        char[] keyPass = keyPasswordFile == null ? tls.getKeyPass() : null;
+                        if (keyPass == null && keyPasswordFile == null) {
+                            throw new IOException(new Status(CONFIG_PROPERTY_MISSING, KEY_PASS, "client.yml").toString());
                         }
-                        try (PasswordChars storePassword = PasswordChars.copyOf(keyStorePass);
-                             PasswordChars keyPassword = PasswordChars.required(keyPass)) {
+                        try (PasswordChars storePassword = storePassword(storePasswordFile, KEY_STORE_PASSWORD_FILE,
+                                systemPassword, configuredPassword);
+                             PasswordChars keyPassword = keyPasswordFile == null
+                                ? PasswordChars.copyOf(keyPass)
+                                : PasswordChars.fromUtf8File(keyPasswordFile, KEY_PASSWORD_FILE)) {
                             KeyStore keyStore = TlsUtil.loadKeyStore(keyStoreName, storePassword.value());
                             KeyManagerFactory keyManagerFactory = KeyManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
                             keyManagerFactory.init(keyStore, keyPassword.value());
@@ -1339,24 +1340,29 @@ public class Http2Client {
             }
 
             TrustManager[] trustManagers = null;
-            Boolean loadDefaultTrust = tlsMap.get(LOAD_DEFAULT_TRUST) == null ? false : Config.loadBooleanValue(LOAD_DEFAULT_TRUST, tlsMap.get(LOAD_DEFAULT_TRUST));
+            boolean loadDefaultTrust = tls.isLoadDefaultTrustStore();
             List<TrustManager> trustManagerList = new ArrayList<>();
             try {
                 // load trust store, this is the server's public key certificate
                 // first check if javax.net.ssl.trustStore system properties is set. It is only necessary if the server
                 // certificate doesn't have the entire chain.
-                Boolean loadTrustStore = tlsMap.get(LOAD_TRUST_STORE) == null ? false : Config.loadBooleanValue(LOAD_TRUST_STORE, tlsMap.get(LOAD_TRUST_STORE));
-                if (loadTrustStore != null && loadTrustStore) {
+                if (tls.isLoadTrustStore()) {
 
-                    String trustStoreName = (String) tlsMap.get(TRUST_STORE);
-                    String trustStorePass = (String) tlsMap.get(TRUST_STORE_PASS);
-                    if(trustStorePass == null) {
+                    String trustStoreName = tls.getTrustStore();
+                    String passwordFile = System.getProperty(TRUST_STORE_PASSWORD_FILE);
+                    char[] trustStorePass = passwordFile == null ? tls.getTrustStorePass() : null;
+                    if (passwordFile != null && trustStoreName == null) {
+                        throw new IOException("TLS password file requires a configured client truststore");
+                    }
+                    if(trustStorePass == null && passwordFile == null) {
                         logger.error(new Status(CONFIG_PROPERTY_MISSING, TRUST_STORE_PASS, "client.yml").toString());
                     }
                     if(logger.isInfoEnabled()) logger.info("Loading trust store from config at " + Encode.forJava(trustStoreName));
-                    if (trustStoreName != null && trustStorePass != null) {
+                    if (trustStoreName != null && (trustStorePass != null || passwordFile != null)) {
                         KeyStore trustStore;
-                        try (PasswordChars password = PasswordChars.copyOf(trustStorePass)) {
+                        try (PasswordChars password = passwordFile == null
+                                ? PasswordChars.copyOf(trustStorePass)
+                                : PasswordChars.fromUtf8File(passwordFile, TRUST_STORE_PASSWORD_FILE)) {
                             trustStore = TlsUtil.loadKeyStore(trustStoreName, password.value());
                         }
                         TrustManagerFactory trustManagerFactory = TrustManagerFactory.getInstance(KeyManagerFactory.getDefaultAlgorithm());
@@ -1364,7 +1370,7 @@ public class Http2Client {
                         trustManagers = trustManagerFactory.getTrustManagers();
                         // the client.truststore is loaded.
                     }
-                    if (loadDefaultTrust != null && loadDefaultTrust) {
+                    if (loadDefaultTrust) {
                         TrustManager[] defaultTrusts = loadDefaultTrustStore();
                         if (defaultTrusts!=null && defaultTrusts.length>0) {
                             trustManagerList.addAll(Arrays.asList(defaultTrusts));
@@ -1379,10 +1385,10 @@ public class Http2Client {
             }
 
             try {
-                String tlsVersion = (String)tlsMap.get(TLS_VERSION);
+                String tlsVersion = tls.getTlsVersion();
                 if(tlsVersion == null) tlsVersion = "TLSv1.2";
                 sslContext = SSLContext.getInstance(tlsVersion);
-                if (loadDefaultTrust != null && loadDefaultTrust && !trustManagerList.isEmpty()) {
+                if (loadDefaultTrust && !trustManagerList.isEmpty()) {
                     TrustManager[] compositeTrustManagers = {new CompositeX509TrustManager(convertTrustManagers(trustManagerList))};
                     sslContext.init(keyManagers, compositeTrustManagers, null);
                 } else {
@@ -1422,48 +1428,22 @@ public class Http2Client {
      * @return an array of TrustManagers
      * @throws Exception if an error occurs during loading
      */
-    public  static  TrustManager[] loadDefaultTrustStore() throws Exception {
-        Path location = null;
-        char[] configuredPassword = null; // selected below without copying config into a String
-        String password = "changeit"; //default value for cacerts, we can override it from config
-        TlsConfig tlsConfig = ClientConfig.get().getTls();
-        if(tlsConfig != null &&  tlsConfig.getDefaultCertPassword() != null) {
-            configuredPassword = tlsConfig.getDefaultCertPassword();
-        }
-        String locationProperty = System.getProperty(TRUST_STORE_PROPERTY);
-        if (!StringUtils.isEmpty(locationProperty)) {
-            Path p = Paths.get(locationProperty);
-            File f = p.toFile();
-            if (f.exists() && f.isFile() && f.canRead()) {
-                location = p;
-            }
-        }  else {
-            String javaHome = System.getProperty("java.home");
-            location = Paths.get(javaHome, "lib", "security", "jssecacerts");
-            if (!location.toFile().exists()) {
-                location = Paths.get(javaHome, "lib", "security", "cacerts");
-            }
-        }
-        if (!location.toFile().exists()) {
-            logger.warn("Cannot find system default trust store");
-            return null;
-        }
+    public static TrustManager[] loadDefaultTrustStore() throws Exception {
+        String passwordFile = System.getProperty(DEFAULT_TRUST_STORE_PASSWORD_FILE);
+        Path location = defaultTrustStoreLocation(passwordFile);
+        if (location == null) return null;
 
-        String trustStorePass = System.getProperty(TRUST_STORE_PASSWORD_PROPERTY);
-        if (!StringUtils.isEmpty(trustStorePass)) {
-            password = trustStorePass;
-            configuredPassword = null;
+        TlsConfig tlsConfig = ClientConfig.get().getTls();
+        char[] configuredPassword = tlsConfig == null ? null : tlsConfig.getDefaultCertPassword();
+        String password = passwordFile == null ? System.getProperty(TRUST_STORE_PASSWORD_PROPERTY) : null;
+        if (StringUtils.isEmpty(password)) {
+            password = configuredPassword == null ? "changeit" : null;
         }
         String trustStoreType = System.getProperty(TRUST_STORE_TYPE_PROPERTY);
-        String type;
-        if (!StringUtils.isEmpty(trustStoreType)) {
-            type = trustStoreType;
-        } else {
-            type = KeyStore.getDefaultType();
-        }
+        String type = StringUtils.isEmpty(trustStoreType) ? KeyStore.getDefaultType() : trustStoreType;
         KeyStore trustStore = KeyStore.getInstance(type, Security.getProvider("SUN"));
-        try (PasswordChars temporaryPassword = configuredPassword == null
-                ? PasswordChars.copyOf(password) : PasswordChars.copyOf(configuredPassword);
+        try (PasswordChars temporaryPassword = storePassword(passwordFile, DEFAULT_TRUST_STORE_PASSWORD_FILE,
+                password, configuredPassword);
              InputStream is = Files.newInputStream(location)) {
             trustStore.load(is, temporaryPassword.value());
             logger.info("JDK default trust store loaded from : {} .", location );
@@ -1472,6 +1452,36 @@ public class Http2Client {
         trustManagerFactory.init(trustStore);
         return trustManagerFactory.getTrustManagers();
 
+    }
+
+    private static PasswordChars storePassword(String file, String setting, String password, char[] configuredPassword)
+            throws IOException {
+        if (file != null) return PasswordChars.fromUtf8File(file, setting);
+        return password == null ? PasswordChars.copyOf(configuredPassword) : PasswordChars.copyOf(password);
+    }
+
+    private static Path defaultTrustStoreLocation(String passwordFile) throws IOException {
+        String locationProperty = System.getProperty(TRUST_STORE_PROPERTY);
+        if (!StringUtils.isEmpty(locationProperty)) {
+            Path location;
+            try {
+                location = Paths.get(locationProperty);
+            } catch (InvalidPathException _) {
+                throw new IOException("Invalid path in " + TRUST_STORE_PROPERTY);
+            }
+            if (!Files.isRegularFile(location) || !Files.isReadable(location)) {
+                throw new IOException("Explicit " + TRUST_STORE_PROPERTY + " must point to a readable file");
+            }
+            return location;
+        }
+
+        Path security = Paths.get(System.getProperty("java.home"), "lib", "security");
+        Path location = security.resolve("jssecacerts");
+        if (!Files.exists(location)) location = security.resolve("cacerts");
+        if (Files.exists(location)) return location;
+        if (passwordFile != null) throw new IOException("TLS password file requires a readable default truststore");
+        logger.warn("Cannot find system default trust store");
+        return null;
     }
 
     /**

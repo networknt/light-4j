@@ -1,6 +1,11 @@
 package com.networknt.config;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -48,4 +53,24 @@ class PasswordCharsTest {
         }
     }
 
+    @Test
+    void filePasswordIsExactBoundedAndWiped(@TempDir Path directory) throws IOException {
+        Path file = directory.resolve("credential");
+        Files.writeString(file, " leading-λ\n");
+        char[] owned;
+        try (PasswordChars password = PasswordChars.fromUtf8File(file.toString(), "test.setting")) {
+            owned = password.value();
+            assertArrayEquals(" leading-λ\n".toCharArray(), owned);
+        }
+        assertArrayEquals(new char[owned.length], owned);
+
+        Files.write(file, new byte[]{(byte) 0xc3});
+        assertThrows(IOException.class, () -> PasswordChars.fromUtf8File(file.toString(), "test.setting"));
+        Files.writeString(file, "a".repeat(4096));
+        try (PasswordChars password = PasswordChars.fromUtf8File(file.toString(), "test.setting")) {
+            assertEquals(4096, password.value().length);
+        }
+        Files.writeString(file, "a".repeat(4097));
+        assertThrows(IOException.class, () -> PasswordChars.fromUtf8File(file.toString(), "test.setting"));
+    }
 }
