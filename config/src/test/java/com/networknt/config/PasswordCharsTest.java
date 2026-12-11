@@ -73,4 +73,22 @@ class PasswordCharsTest {
         Files.writeString(file, "a".repeat(4097));
         assertThrows(IOException.class, () -> PasswordChars.fromUtf8File(file.toString(), "test.setting"));
     }
+    @Test
+    void rejectsNonRegularFileAndAcceptsSymlinkToRegularFile(@TempDir Path directory) throws IOException {
+        IOException failure = assertThrows(IOException.class,
+                () -> PasswordChars.fromUtf8File(directory.toString(), "test.setting"));
+        assertTrue(failure.getMessage().contains("regular file"));
+        assertFalse(failure.getMessage().contains(directory.toString()));
+
+        Path secret = Files.writeString(directory.resolve("secret"), "test-password");
+        Path link = directory.resolve("mounted-secret");
+        try {
+            Files.createSymbolicLink(link, secret.getFileName());
+        } catch (UnsupportedOperationException | java.nio.file.FileSystemException e) {
+            org.junit.jupiter.api.Assumptions.abort("Symbolic links unavailable: " + e.getClass().getSimpleName());
+        }
+        try (PasswordChars password = PasswordChars.fromUtf8File(link.toString(), "test.setting")) {
+            assertArrayEquals("test-password".toCharArray(), password.value());
+        }
+    }
 }
