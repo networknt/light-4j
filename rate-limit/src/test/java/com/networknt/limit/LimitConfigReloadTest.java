@@ -18,12 +18,15 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xnio.IoUtils;
 import org.xnio.OptionMap;
 
 import java.net.URI;
+import java.net.URL;
+import java.net.URLClassLoader;
 import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
@@ -31,22 +34,21 @@ import java.util.concurrent.atomic.AtomicReference;
 public class LimitConfigReloadTest {
     static final Logger logger = LoggerFactory.getLogger(LimitConfigReloadTest.class);
     static Undertow server = null;
-    private static final Path CONFIG_PATH = Path.of("target/test-classes/config/limit.yml");
-    static byte[] backup;
+    @TempDir
+    static Path configDirectory;
+    private static URLClassLoader fixtureLoader;
 
     @BeforeAll
     public static void setUp() throws Exception {
-        Config.getInstance().clear();
+        fixtureLoader = new URLClassLoader(new URL[]{configDirectory.toUri().toURL()},
+                LimitConfigReloadTest.class.getClassLoader());
+        Config.getInstance().setClassLoader(fixtureLoader);
+        Config.getNoneDecryptedInstance().setClassLoader(fixtureLoader);
         if (server == null) {
             logger.info("starting server");
-            // Backup config
-            if(java.nio.file.Files.exists(CONFIG_PATH)) {
-                backup = java.nio.file.Files.readAllBytes(CONFIG_PATH);
-            }
-
             // Load initial config
             Config.getInstance().getMapper().writeValue(
-                    CONFIG_PATH.toFile(),
+                    configDirectory.resolve("limit.yml").toFile(),
                     java.util.Map.of(
                             "enabled", true,
                             "concurrentRequest", 1,
@@ -72,19 +74,19 @@ public class LimitConfigReloadTest {
 
     @AfterAll
     public static void tearDown() throws Exception {
-        if (server != null) {
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException ignored) {
+        try {
+            if (server != null) {
+                server.stop();
+                logger.info("The server is stopped.");
             }
-            server.stop();
-            logger.info("The server is stopped.");
+        } finally {
+            if (fixtureLoader != null) {
+                try (URLClassLoader loader = fixtureLoader) {
+                    Config.getInstance().setClassLoader(null);
+                    Config.getNoneDecryptedInstance().setClassLoader(null);
+                }
+            }
         }
-        // Restore config
-        if(backup != null) {
-            java.nio.file.Files.write(CONFIG_PATH, backup);
-        }
-        Config.getInstance().clear();
     }
 
     static RoutingHandler getTestHandler() {
@@ -102,7 +104,7 @@ public class LimitConfigReloadTest {
 
         // Increase the quota while keeping the same window.
         Config.getInstance().getMapper().writeValue(
-                CONFIG_PATH.toFile(),
+                configDirectory.resolve("limit.yml").toFile(),
                 java.util.Map.of(
                         "enabled", true,
                         "concurrentRequest", 100,
