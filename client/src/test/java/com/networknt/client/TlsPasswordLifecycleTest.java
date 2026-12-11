@@ -3,6 +3,10 @@ package com.networknt.client;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Files;
 
 import java.lang.reflect.Field;
 import java.nio.file.Path;
@@ -12,21 +16,20 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TlsPasswordLifecycleTest {
-    private Field configNameField;
     private String previousConfigName;
 
     @BeforeEach
     void selectDefaultClientConfiguration() throws Exception {
         // Other client tests select named configurations through this shared static field.
-        configNameField = ClientConfig.class.getDeclaredField("configName");
+        Field configNameField = ClientConfig.class.getDeclaredField("configName");
         configNameField.setAccessible(true);
         previousConfigName = (String) configNameField.get(null);
-        configNameField.set(null, "client");
+        ClientConfig.get(ClientConfig.CONFIG_NAME);
     }
 
     @AfterEach
-    void restoreClientConfigurationSelection() throws Exception {
-        configNameField.set(null, previousConfigName);
+    void restoreClientConfigurationSelection() {
+        ClientConfig.get(previousConfigName);
     }
 
     @Test
@@ -42,8 +45,70 @@ class TlsPasswordLifecycleTest {
     }
 
     @Test
-    void defaultTrustLoadPreservesBorrowedPasswordAndSystemPropertyPrecedence() throws Exception {
-        String[] properties = {"javax.net.ssl.trustStore", "javax.net.ssl.trustStorePassword", "javax.net.ssl.trustStoreType"};
+    void configuredTlsFilesTakePrecedenceAndNeverFallBackAfterReadFailure(@TempDir Path directory) throws Exception {
+        Path passwordFile = Files.writeString(directory.resolve("tls-password"), "password");
+        String[] properties = {Http2Client.KEY_STORE_PASSWORD_FILE, Http2Client.KEY_PASSWORD_FILE,
+                Http2Client.TRUST_STORE_PASSWORD_FILE, Http2Client.KEY_STORE_PROPERTY,
+                Http2Client.KEY_STORE_PASSWORD_PROPERTY};
+        Map<String, String> previous = new HashMap<>();
+        for (String property : properties) previous.put(property, System.getProperty(property));
+        try {
+            System.setProperty(Http2Client.KEY_STORE_PROPERTY, "client.keystore");
+            System.setProperty(Http2Client.KEY_STORE_PASSWORD_PROPERTY, "incorrect-password");
+            for (int i = 0; i < 3; i++) System.setProperty(properties[i], passwordFile.toString());
+            assertNotNull(Http2Client.createSSLContext());
+            System.clearProperty(Http2Client.KEY_STORE_PROPERTY);
+            assertNotNull(Http2Client.createSSLContext());
+
+            for (int i = 0; i < 3; i++) {
+                String property = properties[i];
+                System.setProperty(property, directory.resolve("missing").toString());
+                IOException error = assertThrows(IOException.class, Http2Client::createSSLContext);
+                Throwable detail = error.getCause() == null ? error : error.getCause();
+                assertTrue(detail.getMessage().contains(property));
+                assertFalse(detail.getMessage().contains(directory.toString()));
+                System.setProperty(property, passwordFile.toString());
+            }
+        } finally {
+            for (String property : properties) {
+                if (previous.get(property) == null) System.clearProperty(property);
+                else System.setProperty(property, previous.get(property));
+            }
+        }
+    }
+
+    @Test
+    void explicitMissingOrNonFileTrustStoreFailsContextInitialization(@TempDir Path directory) throws Exception {
+        String trustStoreProperty = Http2Client.TRUST_STORE_PROPERTY;
+        String fileProperty = Http2Client.DEFAULT_TRUST_STORE_PASSWORD_FILE;
+        String previousTrustStore = System.getProperty(trustStoreProperty);
+        String previousPasswordFile = System.getProperty(fileProperty);
+        TlsConfig config = ClientConfig.get().getTls();
+        Field loadDefaultTrust = TlsConfig.class.getDeclaredField("loadDefaultTrustStore");
+        loadDefaultTrust.setAccessible(true);
+        Object previousLoadDefaultTrust = loadDefaultTrust.get(config);
+        try {
+            loadDefaultTrust.set(config, true);
+            System.clearProperty(fileProperty);
+            for (Path invalid : new Path[]{directory.resolve("missing"), directory}) {
+                System.setProperty(trustStoreProperty, invalid.toString());
+                IOException failure = assertThrows(IOException.class, Http2Client::createSSLContext);
+                IOException cause = assertInstanceOf(IOException.class, failure.getCause());
+                assertTrue(cause.getMessage().contains(trustStoreProperty));
+            }
+        } finally {
+            loadDefaultTrust.set(config, previousLoadDefaultTrust);
+            if (previousTrustStore == null) System.clearProperty(trustStoreProperty);
+            else System.setProperty(trustStoreProperty, previousTrustStore);
+            if (previousPasswordFile == null) System.clearProperty(fileProperty);
+            else System.setProperty(fileProperty, previousPasswordFile);
+        }
+    }
+
+    @Test
+    void defaultTrustLoadPreservesBorrowedPasswordAndSystemPropertyPrecedence(@TempDir Path directory) throws Exception {
+        String[] properties = {"javax.net.ssl.trustStore", "javax.net.ssl.trustStorePassword", "javax.net.ssl.trustStoreType",
+                Http2Client.DEFAULT_TRUST_STORE_PASSWORD_FILE};
         Map<String, String> previous = new HashMap<>();
         for (String property : properties) previous.put(property, System.getProperty(property));
         TlsConfig config = ClientConfig.get().getTls();
@@ -63,6 +128,12 @@ class TlsPasswordLifecycleTest {
             assertArrayEquals("password".toCharArray(), borrowed);
             System.setProperty(properties[1], "password");
             assertTrue(Http2Client.loadDefaultTrustStore().length > 0);
+            System.setProperty(properties[1], "incorrect-password");
+            Path file = Files.writeString(directory.resolve("default-trust"), "password");
+            System.setProperty(properties[3], file.toString());
+            assertTrue(Http2Client.loadDefaultTrustStore().length > 0);
+            Files.delete(file);
+            assertThrows(IOException.class, Http2Client::loadDefaultTrustStore);
         } finally {
             field.set(config, original);
             for (String property : properties) {
