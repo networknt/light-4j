@@ -1,5 +1,13 @@
 # Change Log
 
+## [2.4.2](https://github.com/networknt/light-4j/tree/2.4.2) (2026-12-11)
+
+**Commits:**
+
+- Isolate pluggable config loader test fixtures ([213daa5](https://github.com/networknt/light-4j/commit/213daa50d069817ab55d704fdae49e65fc3f1418)) (by Steve Hu)
+- upgrade to version 2.4.2 before release in patch branch ([0224a50](https://github.com/networknt/light-4j/commit/0224a50c8ab679e1141c67af89b259ac23b4109f)) (by Steve Hu)
+- upgrade jackson to 2.22.4 from 2.22.3 ([0b8474d](https://github.com/networknt/light-4j/commit/0b8474dc93378520d14bbdd43790e9c3634bb3c2)) (by Steve Hu)
+
 ## [2.4.1](https://github.com/networknt/light-4j/tree/2.4.1) (2026-10-11)
 
 **Commits:**
