@@ -2,14 +2,15 @@
 set -euo pipefail
 
 if [[ $# != 1 ]]; then
-    echo "Usage: JAVA_HOME=/path/to/jdk25 bash $0 OUTPUT_DIRECTORY" >&2
+    echo "Usage: JAVA_HOME=/path/to/jdk25 bash $0 FIXTURE_DIRECTORY" >&2
     exit 2
 fi
 root=$(git -C "$(dirname "$0")" rev-parse --show-toplevel)
-mkdir -p "$1"
-output=$(cd "$1" && pwd)
+fixtures=$(cd "$1" && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+output="$work/generated"
+mkdir -p "$output"
 javac_bin="${JAVA_HOME:+$JAVA_HOME/bin/}javac"
 java_bin="${JAVA_HOME:+$JAVA_HOME/bin/}java"
 source_path=utility/src/main/java/com/networknt/utility/ConcurrentHashSet.java
@@ -37,17 +38,14 @@ JAVA
 generate_set() {
     local revision=$1 filename=$2 mode=$3
     mkdir -p "$work/$revision"
-    if [[ "$revision" == working-tree ]]; then
-        cp "$root/$source_path" "$work/ConcurrentHashSet.java"
-    else
-        git -C "$root" show "$revision:$source_path" > "$work/ConcurrentHashSet.java"
-    fi
+    git -C "$root" show "$revision:$source_path" > "$work/ConcurrentHashSet.java"
     "$javac_bin" -d "$work/$revision" "$work/ConcurrentHashSet.java" "$work/GenerateFixture.java"
     "$java_bin" -cp "$work/$revision" GenerateFixture "$output/$filename" "$mode"
 }
 
 generate_set ab14cbdd4a023ada3cd4c07a97b8a11b55f9f3e1 concurrent-hash-set-empty-ab14cbd.ser empty
-generate_set working-tree concurrent-hash-set-nonempty-v1.ser nonempty
+# Pin to the merged upstream commit once it is available.
+generate_set aeafd2279ae30e604fb57ebb42b2199fd2b25a16 concurrent-hash-set-nonempty-v1.ser nonempty
 
 cat > "$work/ConcurrentHashSetLegacySubclass.java" <<'JAVA'
 package com.networknt.utility;
@@ -71,3 +69,11 @@ JAVA
 mkdir -p "$work/legacy"
 "$javac_bin" -d "$work/legacy" "$work/ConcurrentHashSetLegacySubclass.java"
 "$java_bin" -cp "$work/legacy" com.networknt.utility.ConcurrentHashSetLegacySubclass "$output/concurrent-hash-set-legacy-subclass.ser"
+
+for name in concurrent-hash-set-empty-ab14cbd.ser concurrent-hash-set-nonempty-v1.ser concurrent-hash-set-legacy-subclass.ser; do
+    if ! cmp -s "$output/$name" "$fixtures/$name"; then
+        printf 'Fixture missing or different: %s\n' "$fixtures/$name" >&2
+        exit 1
+    fi
+    printf 'Verified %s\n' "$name"
+done

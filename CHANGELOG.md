@@ -1,9 +1,5 @@
 # Change Log
 
-## [3.0.0] - Unreleased
-
-- Fix serialization of non-empty `ConcurrentHashSet` instances. Previously serialized empty sets remain readable. During rolling upgrades, older versions cannot deserialize newly serialized non-empty sets; upgrade all readers before exchanging them.
-
 ## [2.4.1](https://github.com/networknt/light-4j/tree/2.4.1) (2026-10-11)
 
 **Commits:**
