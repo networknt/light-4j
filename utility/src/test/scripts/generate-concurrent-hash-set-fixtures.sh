@@ -18,7 +18,7 @@ if ! "$java_bin" -version 2>&1 | grep -F 'Temurin-25.0.5.1+2' >/dev/null; then
     echo "Fixture verification requires Eclipse Temurin JDK 25.0.5.1+2" >&2
     exit 1
 fi
-if [[ $("$javac_bin" -version 2>&1) != "javac 25.0.5.1" ]]; then
+if [[ $("$javac_bin" -version 2>/dev/null) != "javac 25.0.5.1" ]]; then
     echo "Fixture verification requires javac 25.0.5.1" >&2
     exit 1
 fi
@@ -72,9 +72,9 @@ class ConcurrentHashSetLegacySubclass implements Serializable {
 }
 JAVA
 
-mkdir -p "$work/legacy"
-"$javac_bin" -d "$work/legacy" "$work/ConcurrentHashSetLegacySubclass.java"
-"$java_bin" -cp "$work/legacy" com.networknt.utility.ConcurrentHashSetLegacySubclass "$output/concurrent-hash-set-legacy-subclass.ser"
+mkdir -p "$work/legacy-subclass"
+"$javac_bin" -d "$work/legacy-subclass" "$work/ConcurrentHashSetLegacySubclass.java"
+"$java_bin" -cp "$work/legacy-subclass" com.networknt.utility.ConcurrentHashSetLegacySubclass "$output/concurrent-hash-set-legacy-subclass.ser"
 
 for name in concurrent-hash-set-empty-ab14cbd.ser concurrent-hash-set-nonempty-v1.ser concurrent-hash-set-legacy-subclass.ser; do
     if ! cmp -s "$output/$name" "$fixtures/$name"; then
