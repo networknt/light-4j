@@ -47,7 +47,7 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
     private static final Object PRESENT = Present.INSTANCE;
 
     /** Internal map for storing set elements */
-    private final ConcurrentMap<E, Object> map;
+    private volatile ConcurrentMap<E, Object> map;
 
     /**
      * Constructs a new, empty ConcurrentHashSet.
@@ -66,16 +66,24 @@ public class ConcurrentHashSet<E> extends AbstractSet<E> implements Set<E>, java
 
     @Serial
     private void readObject(ObjectInputStream in) throws IOException, ClassNotFoundException {
+        Object restored;
         try {
-            in.defaultReadObject();
+            restored = in.readFields().get("map", null);
         } catch (ClassCastException e) {
             InvalidObjectException invalid = new InvalidObjectException("Invalid ConcurrentHashSet stream");
             invalid.initCause(e);
             throw invalid;
         }
-        if (map == null || map.getClass() != ConcurrentHashMap.class) {
+        if (restored == null || restored.getClass() != ConcurrentHashMap.class) {
             throw new InvalidObjectException("Invalid backing map");
         }
+        @SuppressWarnings("unchecked")
+        ConcurrentHashMap<E, ?> source = (ConcurrentHashMap<E, ?>) restored;
+        ConcurrentHashMap<E, Object> copy = new ConcurrentHashMap<>(source.size());
+        for (E key : source.keySet()) {
+            copy.put(key, PRESENT);
+        }
+        map = copy;
     }
 
     @Serial
