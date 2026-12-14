@@ -1,0 +1,5 @@
+# Gateway path-deny middleware configuration.
+# Enable the path-deny middleware.
+enabled: ${path-deny.enabled:false}
+# Path-deny rules in evaluation order. Use a YAML list or a JSON array string.
+rules: ${path-deny.rules:[]}
