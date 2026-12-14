@@ -235,9 +235,7 @@ class RateLimiterHeaderTest {
         MutableClock clock = new MutableClock();
         RateLimiter limiter = new RateLimiter(config, clock);
         assertTrue(limiter.isAllowDirect("idle", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
-        var field = RateLimiter.class.getDeclaredField("directTimeMap");
-        field.setAccessible(true);
-        Map<?, ?> counters = (Map<?, ?>) field.get(limiter);
+        Map<?, ?> counters = directCounters(limiter);
         clock.advance(60);
         assertTrue(limiter.isAllowDirect("later", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
         assertRejected(limiter.isAllowDirect("idle", "/", RateLimiter.CLIENT_TYPE, config), clock, 3540);
@@ -245,6 +243,33 @@ class RateLimiterHeaderTest {
         assertTrue(limiter.isAllowDirect("new", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
         assertFalse(counters.containsKey("idle"));
         assertRejected(limiter.isAllowDirect("later", "/", RateLimiter.CLIENT_TYPE, config), clock, 60);
+    }
+
+    @Test
+    void simultaneousExpirationsDrainInBatchesAndAnExtendedDeadlineSurvives() throws ReflectiveOperationException {
+        LimitConfig config = config(LimitKey.CLIENT, 2, TimeUnit.MINUTES);
+        MutableClock clock = new MutableClock();
+        RateLimiter limiter = new RateLimiter(config, clock);
+        Map<?, ?> counters = directCounters(limiter);
+        for (int i = 0; i < 100; i++) {
+            assertTrue(limiter.isAllowDirect("idle-" + i, "/", RateLimiter.CLIENT_TYPE, config).isAllow());
+        }
+        assertTrue(limiter.isAllowDirect("active", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
+        clock.advance(30);
+        assertTrue(limiter.isAllowDirect("active", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
+        clock.advance(30);
+        assertTrue(limiter.isAllowDirect("active", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
+        assertTrue(counters.size() > 1 && counters.size() < 101);
+        for (int i = 0; i < 100; i++) {
+            assertRejected(limiter.isAllowDirect("active", "/", RateLimiter.CLIENT_TYPE, config), clock, 30);
+        }
+        assertEquals(java.util.Set.of("active"), counters.keySet());
+    }
+
+    private static Map<?, ?> directCounters(RateLimiter limiter) throws ReflectiveOperationException {
+        var field = RateLimiter.class.getDeclaredField("directTimeMap");
+        field.setAccessible(true);
+        return (Map<?, ?>) field.get(limiter);
     }
 
     @Test
