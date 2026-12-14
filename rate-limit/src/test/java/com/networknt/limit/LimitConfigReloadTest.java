@@ -40,6 +40,7 @@ public class LimitConfigReloadTest {
 
     @BeforeAll
     public static void setUp() throws Exception {
+        Config.getInstance().clear();
         fixtureLoader = new URLClassLoader(new URL[]{configDirectory.toUri().toURL()},
                 LimitConfigReloadTest.class.getClassLoader());
         Config.getInstance().setClassLoader(fixtureLoader);
