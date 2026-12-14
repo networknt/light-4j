@@ -77,6 +77,24 @@ public class LimitConfigReloadTest {
     }
 
     @Test
+    void unchangedConfigurationsServeRequestsWhileTheHandlerMonitorIsHeld() throws Exception {
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            for (String name : java.util.List.of(LimitConfig.CONFIG_NAME, "limit-handler-test")) {
+                LimitHandler handler = new LimitHandler(name);
+                handler.setNext(exchange -> exchange.setStatusCode(204));
+                synchronized (handler) {
+                    var pending = executor.submit(() -> {
+                        HttpServerExchange exchange = new HttpServerExchange(null).setRequestPath("/");
+                        handler.handleRequest(exchange);
+                        return exchange.getStatusCode();
+                    });
+                    Assertions.assertEquals(204, pending.get(5, TimeUnit.SECONDS));
+                }
+            }
+        }
+    }
+
+    @Test
     public void testLimitReload() throws Exception {
         Assertions.assertEquals(200, sendRequest("/"));
         Assertions.assertEquals(429, sendRequest("/"));

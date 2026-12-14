@@ -41,7 +41,7 @@ public class LimitHandler implements MiddlewareHandler {
 
     private volatile HttpHandler next;
     private record State(LimitConfig config, RateLimiter limiter) {}
-    private State state;
+    private volatile State state;
     private final String configName;
     private static final ObjectMapper mapper = Config.getInstance().getMapper();
 
@@ -57,16 +57,23 @@ public class LimitHandler implements MiddlewareHandler {
         logger.info("RateLimit started with key type {}", config.getKey().name());
     }
 
-    // Serialize loading and publication so a delayed refresh cannot reinstall an older pair.
-    private synchronized State currentState() {
-        LimitConfig config = LimitConfig.load(configName);
-        if (config != state.config()) {
+    private State currentState() {
+        State current = state;
+        // Named loads can create new wrappers around the same cached configuration map.
+        if (current.config().getMappedConfig() == Config.getInstance().getJsonMapConfig(configName)) {
+            return current;
+        }
+        synchronized (this) {
+            LimitConfig config = LimitConfig.load(configName);
             LimitConfig previous = state.config();
+            if (previous.getMappedConfig() == config.getMappedConfig()) {
+                return state;
+            }
             boolean sameKeys = previous.getKey() == config.getKey()
                     && Objects.equals(RateLimiter.resolverClass(previous), RateLimiter.resolverClass(config));
             state = new State(config, sameKeys ? state.limiter() : new RateLimiter(config));
+            return state;
         }
-        return state;
     }
 
     @Override
@@ -86,7 +93,7 @@ public class LimitHandler implements MiddlewareHandler {
             exchange.getResponseHeaders().add(new HttpString("Content-Type"), "application/json");
             int statusCode = config.getErrorCode()==0 ? HttpStatus.TOO_MANY_REQUESTS.value():config.getErrorCode();
             exchange.setStatusCode(statusCode);
-            if(logger.isDebugEnabled()) logger.warn("LimitHandler.handleRequest ends with an error code {}", statusCode);
+            logger.debug("LimitHandler.handleRequest ends with an error code {}", statusCode);
             exchange.getResponseSender().send(mapper.writeValueAsString(rateLimitResponse));
         }
     }
