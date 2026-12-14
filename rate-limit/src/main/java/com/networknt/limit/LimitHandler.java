@@ -28,6 +28,8 @@ import io.undertow.util.HttpString;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Objects;
+
 /**
  * A handler which limits the maximum number of concurrent requests.  Requests beyond the limit will
  * be queued with limited size of queue. If the queue is full, then request will be dropped.
@@ -38,8 +40,8 @@ public class LimitHandler implements MiddlewareHandler {
     static final Logger logger = LoggerFactory.getLogger(LimitHandler.class);
 
     private volatile HttpHandler next;
-    private volatile RateLimiter rateLimiter;
-    private volatile LimitConfig config;
+    private record State(LimitConfig config, RateLimiter limiter) {}
+    private volatile State state;
     private final String configName;
     private static final ObjectMapper mapper = Config.getInstance().getMapper();
 
@@ -50,28 +52,36 @@ public class LimitHandler implements MiddlewareHandler {
 
     public LimitHandler(String configName) {
         this.configName = configName;
-        this.config = LimitConfig.load(configName);
-        try {
-            this.rateLimiter = new RateLimiter(config);
-        } catch (Exception e) {
-            logger.error("Exception in constructing RateLimiter", e);
-        }
+        LimitConfig config = LimitConfig.load(configName);
+        state = new State(config, new RateLimiter(config));
         logger.info("RateLimit started with key type {}", config.getKey().name());
+    }
+
+    private State currentState() {
+        State current = state;
+        // Named loads can create new wrappers around the same cached configuration map.
+        if (current.config().getMappedConfig() == Config.getInstance().getJsonMapConfig(configName)) {
+            return current;
+        }
+        synchronized (this) {
+            LimitConfig config = LimitConfig.load(configName);
+            LimitConfig previous = state.config();
+            if (previous.getMappedConfig() == config.getMappedConfig()) {
+                return state;
+            }
+            boolean sameKeys = previous.getKey() == config.getKey()
+                    && Objects.equals(RateLimiter.resolverClass(previous), RateLimiter.resolverClass(config));
+            state = new State(config, sameKeys ? state.limiter() : new RateLimiter(config));
+            return state;
+        }
     }
 
     @Override
     public void handleRequest(final HttpServerExchange exchange) throws Exception {
         if(logger.isDebugEnabled()) logger.debug("LimitHandler.handleRequest starts.");
-        LimitConfig newConfig = LimitConfig.load(configName);
-        if (newConfig != config) {
-            synchronized (this) {
-                if (newConfig != config) {
-                    config = newConfig;
-                    rateLimiter = new RateLimiter(config);
-                }
-            }
-        }
-        RateLimitResponse rateLimitResponse = rateLimiter.handleRequest(exchange, config);
+        State current = currentState();
+        LimitConfig config = current.config();
+        RateLimitResponse rateLimitResponse = current.limiter().handleRequest(exchange, config);
         if (rateLimitResponse.getHeaders() != null) {
             rateLimitResponse.getHeaders().forEach((name, value) ->
                     exchange.getResponseHeaders().add(new HttpString(name), value));
@@ -83,7 +93,7 @@ public class LimitHandler implements MiddlewareHandler {
             exchange.getResponseHeaders().add(new HttpString("Content-Type"), "application/json");
             int statusCode = config.getErrorCode()==0 ? HttpStatus.TOO_MANY_REQUESTS.value():config.getErrorCode();
             exchange.setStatusCode(statusCode);
-            if(logger.isDebugEnabled()) logger.warn("LimitHandler.handleRequest ends with an error code {}", statusCode);
+            logger.debug("LimitHandler.handleRequest ends with an error code {}", statusCode);
             exchange.getResponseSender().send(mapper.writeValueAsString(rateLimitResponse));
         }
     }

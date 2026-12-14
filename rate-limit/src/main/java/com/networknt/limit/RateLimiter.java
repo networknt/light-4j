@@ -63,19 +63,28 @@ public class RateLimiter {
         this.clock = Objects.requireNonNull(clock);
     }
 
+    static String resolverClass(LimitConfig config) {
+        return switch (config.getKey()) {
+            case ADDRESS -> Objects.requireNonNullElse(config.getAddressKeyResolver(), "com.networknt.limit.key.RemoteAddressKeyResolver");
+            case CLIENT -> Objects.requireNonNullElse(config.getClientIdKeyResolver(), "com.networknt.limit.key.JwtClientIdKeyResolver");
+            case USER -> Objects.requireNonNullElse(config.getUserIdKeyResolver(), "com.networknt.limit.key.JwtUserIdKeyResolver");
+            case SERVER -> null;
+        };
+    }
+
     private void initResolvers(LimitConfig config) throws Exception {
         if (LimitKey.ADDRESS.equals(config.getKey())) {
-            String addressKey = config.getAddressKeyResolver()==null? "com.networknt.limit.key.RemoteAddressKeyResolver":config.getAddressKeyResolver();
+            String addressKey = resolverClass(config);
             if(addressKeyResolver == null || !addressKeyResolver.getClass().getName().equals(addressKey)) {
                 addressKeyResolver = (KeyResolver)Class.forName(addressKey).getDeclaredConstructor().newInstance();
             }
         } else if (LimitKey.CLIENT.equals(config.getKey())) {
-            String clientIdKey = config.getClientIdKeyResolver()==null? "com.networknt.limit.key.JwtClientIdKeyResolver":config.getClientIdKeyResolver();
+            String clientIdKey = resolverClass(config);
             if(clientIdKeyResolver == null || !clientIdKeyResolver.getClass().getName().equals(clientIdKey)) {
                 clientIdKeyResolver = (KeyResolver)Class.forName(clientIdKey).getDeclaredConstructor().newInstance();
             }
         } else if (LimitKey.USER.equals(config.getKey())) {
-            String userIdKey = config.getUserIdKeyResolver()==null? "com.networknt.limit.key.JwtUserIdKeyResolver":config.getUserIdKeyResolver();
+            String userIdKey = resolverClass(config);
             if(userIdKeyResolver == null || !userIdKeyResolver.getClass().getName().equals(userIdKey)) {
                 userIdKeyResolver = (KeyResolver)Class.forName(userIdKey).getDeclaredConstructor().newInstance();
             }
