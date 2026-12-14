@@ -252,12 +252,13 @@ public class RateLimiter {
         LimitQuota selected = rateLimit.getFirst();
         long longestReset = -1;
         for (LimitQuota quota : rateLimit) {
-            if (Math.max(0L, quota.value - counts.get(quota.unit)) == remaining) {
-                long reset = getResetSeconds(now, windows.get(quota.unit), quota);
-                if (reset > longestReset) {
-                    selected = quota;
-                    longestReset = reset;
-                }
+            if (Math.max(0L, quota.value - counts.get(quota.unit)) != remaining) {
+                continue;
+            }
+            long reset = getResetSeconds(now, windows.get(quota.unit), quota);
+            if (reset > longestReset) {
+                selected = quota;
+                longestReset = reset;
             }
         }
         return quotaResponse(allowed, now, selected, allowed ? remaining - 1 : 0, longestReset);
