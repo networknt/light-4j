@@ -31,8 +31,15 @@ public class RateLimiter {
 
     private final Map<String, Map<TimeUnit, Map<Long, AtomicLong>>> serverTimeMap = new HashMap<>();
 
-    private final Map<String, Map<TimeUnit, Map<Long, AtomicLong>>> directTimeMap = new HashMap<>();
-    private long nextDirectSweep = Long.MIN_VALUE;
+    private static final int MAX_EXPIRATIONS_PER_REQUEST = 16;
+    private final Map<String, DirectCounter> directTimeMap = new HashMap<>();
+    private final NavigableMap<Long, LinkedHashSet<String>> keysByExpiry = new TreeMap<>();
+
+    private static final class DirectCounter {
+        final Map<TimeUnit, Map<Long, AtomicLong>> windows = new EnumMap<>(TimeUnit.class);
+        long expiresAt = Long.MIN_VALUE;
+    }
+
     private static final Logger logger = LoggerFactory.getLogger(RateLimiter.class);
     static final String ADDRESS_TYPE = "address";
     static final String CLIENT_TYPE = "client";
@@ -168,31 +175,53 @@ public class RateLimiter {
 
         synchronized (this) {
             long now = clock.instant().getEpochSecond();
-            sweepIdleKeys(now);
-            Map<TimeUnit, Map<Long, AtomicLong>> windows = directTimeMap.computeIfAbsent(mapKey,
-                    ignored -> new EnumMap<>(TimeUnit.class));
-            RateLimitResponse response = applyQuotas(now, windows, rateLimit, config.isHeadersAlwaysSet());
-            if (windows.isEmpty()) {
-                directTimeMap.remove(mapKey);
+            expireIdleKeys(now);
+            DirectCounter counter = directTimeMap.get(mapKey);
+            if (counter == null) {
+                counter = new DirectCounter();
+            }
+            RateLimitResponse response = applyQuotas(now, counter.windows, rateLimit, config.isHeadersAlwaysSet());
+            if (response.isAllow() && !rateLimit.isEmpty()) {
+                long expiresAt = counter.expiresAt;
+                for (LimitQuota quota : rateLimit) {
+                    expiresAt = Math.max(expiresAt, now + getWindow(quota.unit));
+                }
+                if (expiresAt > counter.expiresAt) {
+                    scheduleExpiry(mapKey, counter, expiresAt);
+                }
             }
             return response;
         }
     }
 
-    // Called under the limiter lock on direct traffic, including requests from unrelated keys.
-    private void sweepIdleKeys(long now) {
-        if (now < nextDirectSweep) {
-            return;
+    // Keep one deadline per key. Never shorten a deadline while an older bucket may still be live.
+    private void scheduleExpiry(String key, DirectCounter counter, long expiresAt) {
+        if (counter.expiresAt == Long.MIN_VALUE) {
+            directTimeMap.put(key, counter);
+        } else {
+            LinkedHashSet<String> previous = keysByExpiry.get(counter.expiresAt);
+            previous.remove(key);
+            if (previous.isEmpty()) {
+                keysByExpiry.remove(counter.expiresAt);
+            }
         }
-        nextDirectSweep = now + TimeUnit.MINUTES.toSeconds(1);
-        directTimeMap.values().removeIf(windows -> {
-            windows.entrySet().removeIf(entry -> {
-                long cutoff = now - getWindow(entry.getKey());
-                entry.getValue().keySet().removeIf(bucket -> bucket <= cutoff);
-                return entry.getValue().isEmpty();
-            });
-            return windows.isEmpty();
-        });
+        counter.expiresAt = expiresAt;
+        keysByExpiry.computeIfAbsent(expiresAt, ignored -> new LinkedHashSet<>()).add(key);
+    }
+
+    // Called under the limiter lock. A burst of simultaneous expirations drains across requests.
+    private void expireIdleKeys(long now) {
+        for (int i = 0; i < MAX_EXPIRATIONS_PER_REQUEST; i++) {
+            var first = keysByExpiry.firstEntry();
+            if (first == null || first.getKey() > now) {
+                return;
+            }
+            LinkedHashSet<String> keys = first.getValue();
+            directTimeMap.remove(keys.removeFirst());
+            if (keys.isEmpty()) {
+                keysByExpiry.pollFirstEntry();
+            }
+        }
     }
 
     private RateLimitResponse applyQuotas(long now, Map<TimeUnit, Map<Long, AtomicLong>> windows,
