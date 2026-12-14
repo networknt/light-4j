@@ -1,5 +1,6 @@
 package com.networknt.limit;
 
+import com.networknt.httpstring.AttachmentConstants;
 import com.networknt.utility.Constants;
 import io.undertow.server.HttpServerExchange;
 import org.junit.jupiter.api.Test;
@@ -137,6 +138,97 @@ class RateLimiterHeaderTest {
         assertTrue(request(limiter, config).isAllow());
     }
 
+    @Test
+    void remainingIncludesTheFirstAndCurrentRequest() {
+        for (LimitKey key : List.of(LimitKey.SERVER, LimitKey.ADDRESS)) {
+            LimitConfig config = config(key, 3, TimeUnit.MINUTES);
+            MutableClock clock = new MutableClock();
+            RateLimiter limiter = new RateLimiter(config, clock);
+            for (int remaining = 2; remaining >= 0; remaining--) {
+                RateLimitResponse response = request(limiter, config);
+                assertTrue(response.isAllow());
+                assertEquals(Map.of(Constants.RATELIMIT_LIMIT, "3/MINUTES",
+                        Constants.RATELIMIT_REMAINING, String.valueOf(remaining),
+                        Constants.RATELIMIT_RESET, "60s"), response.getHeaders());
+            }
+            assertRejected(request(limiter, config), clock, 60);
+            clock.advance(60);
+            assertEquals("2", request(limiter, config).getHeaders().get(Constants.RATELIMIT_REMAINING));
+            config.setHeadersAlwaysSet(false);
+            assertNull(request(limiter, config).getHeaders());
+        }
+    }
+
+    @Test
+    void clientChargesEveryDistinctWindowOnlyOnAdmission() {
+        LimitConfig config = config(LimitKey.CLIENT, 2, TimeUnit.SECONDS);
+        config.setRateLimit(List.of(new LimitQuota(2, TimeUnit.SECONDS), new LimitQuota(3, TimeUnit.MINUTES),
+                new LimitQuota(5, TimeUnit.MINUTES)));
+        MutableClock clock = new MutableClock();
+        RateLimiter limiter = new RateLimiter(config, clock);
+        assertTrue(request(limiter, config).isAllow());
+        assertTrue(request(limiter, config).isAllow());
+        assertRejected(request(limiter, config), clock, 1);
+        clock.advance(1);
+        RateLimitResponse third = request(limiter, config);
+        assertTrue(third.isAllow());
+        assertEquals("0", third.getHeaders().get(Constants.RATELIMIT_REMAINING));
+        RateLimitResponse rejected = request(limiter, config);
+        assertEquals("3/MINUTES", rejected.getHeaders().get(Constants.RATELIMIT_LIMIT));
+        assertRejected(rejected, clock, 59);
+
+        // The rejection by the minute quota must leave the second quota's last slot available.
+        config.setRateLimit(List.of(new LimitQuota(2, TimeUnit.SECONDS), new LimitQuota(4, TimeUnit.MINUTES)));
+        assertTrue(request(limiter, config).isAllow());
+        assertRejected(request(limiter, config), clock, 59);
+    }
+
+    @Test
+    void tiedClientQuotasReportTheLongestWaitInEitherOrder() {
+        LimitQuota second = new LimitQuota(2, TimeUnit.SECONDS);
+        LimitQuota minute = new LimitQuota(2, TimeUnit.MINUTES);
+        for (List<LimitQuota> quotas : List.of(List.of(second, minute), List.of(minute, second))) {
+            LimitConfig config = config(LimitKey.CLIENT, 2, TimeUnit.SECONDS);
+            config.setRateLimit(quotas);
+            MutableClock clock = new MutableClock();
+            RateLimiter limiter = new RateLimiter(config, clock);
+            for (int remaining = 1; remaining >= 0; remaining--) {
+                RateLimitResponse response = request(limiter, config);
+                assertTrue(response.isAllow());
+                assertEquals(Map.of(Constants.RATELIMIT_LIMIT, "2/MINUTES",
+                        Constants.RATELIMIT_REMAINING, String.valueOf(remaining),
+                        Constants.RATELIMIT_RESET, "60s"), response.getHeaders());
+            }
+            RateLimitResponse rejected = request(limiter, config);
+            assertRejected(rejected, clock, 60);
+            assertEquals("2/MINUTES", rejected.getHeaders().get(Constants.RATELIMIT_LIMIT));
+            clock.advance(59);
+            assertRejected(request(limiter, config), clock, 1);
+            clock.advance(1);
+            assertTrue(request(limiter, config).isAllow());
+        }
+    }
+
+    @Test
+    void zeroQuotaRejectsWithEmptyAndPreviouslyActiveWindows() {
+        for (LimitKey key : List.of(LimitKey.SERVER, LimitKey.ADDRESS)) {
+            for (TimeUnit unit : List.of(TimeUnit.SECONDS, TimeUnit.MINUTES, TimeUnit.HOURS, TimeUnit.DAYS)) {
+                LimitConfig config = config(key, 0, unit);
+                config.setHeadersAlwaysSet(false);
+                MutableClock clock = new MutableClock();
+                RateLimiter limiter = new RateLimiter(config, clock);
+                long window = unit.toSeconds(1);
+                assertRejected(request(limiter, config), clock, window);
+                config.setRateLimit(List.of(new LimitQuota(1, unit)));
+                assertTrue(request(limiter, config).isAllow());
+                config.setRateLimit(List.of(new LimitQuota(0, unit)));
+                assertRejected(request(limiter, config), clock, window);
+                clock.advance(window);
+                assertRejected(request(limiter, config), clock, window);
+            }
+        }
+    }
+
     private static LimitConfig config(LimitKey key, int quota, TimeUnit unit) {
         LimitConfig config = LimitConfig.load("rate-limiter-test");
         config.setKey(key);
@@ -151,11 +243,13 @@ class RateLimiterHeaderTest {
         HttpServerExchange exchange = new HttpServerExchange(null);
         exchange.setRequestPath("/headers-test");
         exchange.setSourceAddress(new InetSocketAddress("127.0.0.1", 12345));
+        exchange.putAttachment(AttachmentConstants.AUDIT_INFO, Map.of(Constants.CLIENT_ID_STRING, "test-client"));
         return limiter.handleRequest(exchange, config);
     }
 
     private static void assertRejected(RateLimitResponse response, Clock clock, long seconds) {
         assertFalse(response.isAllow());
+        assertEquals("0", response.getHeaders().get(Constants.RATELIMIT_REMAINING));
         assertEquals(seconds + "s", response.getHeaders().get(Constants.RATELIMIT_RESET));
         String retry = response.getHeaders().get(Constants.RETRY_AFTER);
         assertTrue(retry.endsWith(" GMT"));
