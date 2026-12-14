@@ -9,7 +9,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.time.Instant;
-import java.time.LocalDateTime;
+import java.time.Clock;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -27,6 +27,8 @@ import java.util.concurrent.atomic.AtomicLong;
 public class RateLimiter {
     private static final String LIMIT_KEY_NOT_FOUND = "ERR10073";
 
+
+    private final Clock clock;
 
     private final Map<String, Map<Long, AtomicLong>> serverTimeMap = new ConcurrentHashMap<>();
 
@@ -48,7 +50,11 @@ public class RateLimiter {
      * @param config LimitConfig object
      */
     public RateLimiter(LimitConfig config) {
-        // Kept for backward compatibility if any, but logic moved to handleRequest
+        this(config, Clock.systemUTC());
+    }
+
+    RateLimiter(LimitConfig config, Clock clock) {
+        this.clock = Objects.requireNonNull(clock);
     }
 
     private void initResolvers(LimitConfig config) throws Exception {
@@ -128,7 +134,6 @@ public class RateLimiter {
      * @return RateLimitResponse response
      */
     protected RateLimitResponse isAllowDirect(String directKey, String path, String type, LimitConfig config) {
-        long currentTimeWindow = Instant.now().getEpochSecond();
         Map<TimeUnit, Map<Long, AtomicLong>> localTimeMap;
 
         String keyWithPath = directKey + LimitConfig.SEPARATE_KEY + path;
@@ -179,6 +184,7 @@ public class RateLimiter {
             }
         }
         synchronized(this) {
+            long currentTimeWindow = clock.instant().getEpochSecond();
             for (LimitQuota limitQuota: rateLimit) {
                 Map<Long, AtomicLong> timeMap =  localTimeMap.get(limitQuota.getUnit());
                 if (timeMap.isEmpty()) {
@@ -218,7 +224,7 @@ public class RateLimiter {
      * @return RateLimitResponse rate limit response
      */
     public synchronized RateLimitResponse isAllowByServer(String path, LimitConfig config) {
-        long currentTimeWindow = Instant.now().getEpochSecond();
+        long currentTimeWindow = clock.instant().getEpochSecond();
         Map<Long, AtomicLong> timeMap = lookupServerTimeMap(path, config);  // defined and unknown one if not defined.
         LimitQuota limitQuota = config.getServer() != null ? lookupLimitQuota(path, config) : null;
         if(limitQuota == null) {
@@ -288,35 +294,52 @@ public class RateLimiter {
         }
     }
 
-    private String getRateLimitReset(Long currentTimeWindow, Map<Long, AtomicLong> timeMap,  LimitQuota limitQuota) {
-        String res = null;
-        if (TimeUnit.SECONDS.equals(limitQuota.unit)){
-            res = "1s";
-        } else {
-            Optional<Long> firstKey = timeMap.keySet().stream().findFirst();
-            long reset = getWindow(limitQuota.unit) + firstKey.get() - currentTimeWindow;
-            res = reset + "s";
+    private String getRateLimitReset(Long currentTimeWindow, Map<Long, AtomicLong> timeMap, LimitQuota limitQuota) {
+        return getResetSeconds(currentTimeWindow, timeMap, limitQuota) + "s";
+    }
+
+    private long getResetSeconds(long currentTimeWindow, Map<Long, AtomicLong> timeMap, LimitQuota limitQuota) {
+        long window = getWindow(limitQuota.unit);
+        if (timeMap.isEmpty() && TimeUnit.SECONDS.equals(limitQuota.unit)) {
+            return window;
         }
-        return res;
+        long oldest = Long.MAX_VALUE;
+        long count = 0;
+        long oldestCount = 0;
+        for (Map.Entry<Long, AtomicLong> entry : timeMap.entrySet()) {
+            long bucketCount = entry.getValue().get();
+            count += bucketCount;
+            if (entry.getKey() < oldest) {
+                oldest = entry.getKey();
+                oldestCount = bucketCount;
+            }
+        }
+        if (oldest == Long.MAX_VALUE) {
+            throw new NoSuchElementException();
+        }
+        // Usually the oldest bucket is enough. If usage exceeds the quota, more buckets may need to expire.
+        if (limitQuota.value > 0 && count - oldestCount >= limitQuota.value) {
+            for (Map.Entry<Long, AtomicLong> entry : new TreeMap<>(timeMap).entrySet()) {
+                count -= entry.getValue().get();
+                oldest = entry.getKey();
+                if (count < limitQuota.value) {
+                    break;
+                }
+            }
+        }
+        return Math.max(0L, oldest + window - currentTimeWindow);
     }
 
     /**
-     * Get the Retry-After header value
-     * @param currentTimeWindow Current time window
-     * @param timeMap Time map
+     * Get the Retry-After HTTP date from the same request time and active windows as RateLimit-Reset.
+     * @param currentTimeWindow Current time window in epoch seconds
+     * @param timeMap Active time windows
      * @param limitQuota Limit quota
      * @return String Retry-After header value
      */
-    public String getRetryAfter(Long currentTimeWindow, Map<Long, AtomicLong> timeMap,  LimitQuota limitQuota) {
-        String retryAfter = null;
-        if (TimeUnit.SECONDS.equals(limitQuota.unit)){
-            retryAfter = LocalDateTime.now().plusSeconds(1).format(formatter);
-        } else {
-            Optional<Long> firstKey = timeMap.keySet().stream().findFirst();
-            long reset = getWindow(limitQuota.unit) + firstKey.get() - currentTimeWindow;
-            retryAfter = LocalDateTime.now().plusSeconds(reset).format(formatter);
-        }
-        return retryAfter;
+    public String getRetryAfter(Long currentTimeWindow, Map<Long, AtomicLong> timeMap, LimitQuota limitQuota) {
+        long reset = getResetSeconds(currentTimeWindow, timeMap, limitQuota);
+        return formatter.format(Instant.ofEpochSecond(currentTimeWindow).plusSeconds(reset));
     }
 
     private Map<String, String> buildHeaders(Long countInOverallTime, LimitQuota limitQuota, String reset, String retryAfter) {
