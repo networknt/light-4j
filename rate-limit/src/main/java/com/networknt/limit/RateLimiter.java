@@ -172,27 +172,37 @@ public class RateLimiter {
             Map<TimeUnit, Map<Long, AtomicLong>> windows = directTimeMap.computeIfAbsent(mapKey,
                     ignored -> new EnumMap<>(TimeUnit.class));
             Map<TimeUnit, Long> counts = new EnumMap<>(TimeUnit.class);
-            LimitQuota tightest = null;
             long remaining = Long.MAX_VALUE;
             for (LimitQuota quota : rateLimit) {
                 Map<Long, AtomicLong> buckets = windows.computeIfAbsent(quota.unit, ignored -> new HashMap<>());
                 long count = counts.computeIfAbsent(quota.unit, unit -> removeOldEntriesForUser(now, buckets, unit));
-                if (count >= quota.value) {
-                    return quotaResponse(false, now, buckets, quota, count);
+                remaining = Math.min(remaining, Math.max(0L, quota.value - count));
+            }
+            boolean allowed = remaining > 0;
+            if (allowed) {
+                // Charge each distinct window once, only after all quotas admit the request.
+                for (TimeUnit unit : counts.keySet()) {
+                    windows.get(unit).computeIfAbsent(now, ignored -> new AtomicLong()).incrementAndGet();
                 }
-                if (quota.value - count < remaining) {
-                    tightest = quota;
-                    remaining = quota.value - count;
+                if (!config.isHeadersAlwaysSet() || rateLimit.isEmpty()) {
+                    return new RateLimitResponse(true, null);
                 }
             }
-            // A request consumes capacity only after all quotas admit it, once per distinct window.
-            for (TimeUnit unit : counts.keySet()) {
-                windows.get(unit).computeIfAbsent(now, ignored -> new AtomicLong()).incrementAndGet();
+
+            // Exhausted quotas all have zero remaining. Among tied quotas the last to
+            // recover determines the reset, using buckets that include any admitted request.
+            LimitQuota selected = rateLimit.getFirst();
+            long longestReset = -1;
+            for (LimitQuota quota : rateLimit) {
+                if (Math.max(0L, quota.value - counts.get(quota.unit)) == remaining) {
+                    long reset = getResetSeconds(now, windows.get(quota.unit), quota);
+                    if (reset > longestReset) {
+                        selected = quota;
+                        longestReset = reset;
+                    }
+                }
             }
-            if (config.isHeadersAlwaysSet() && tightest != null) {
-                return quotaResponse(true, now, windows.get(tightest.unit), tightest, counts.get(tightest.unit) + 1);
-            }
-            return new RateLimitResponse(true, null);
+            return quotaResponse(allowed, now, selected, allowed ? remaining - 1 : 0, longestReset);
         }
     }
 
@@ -211,11 +221,12 @@ public class RateLimiter {
         }
         long count = removeOldEntriesForUser(currentTimeWindow, timeMap, limitQuota.unit);
         if (count >= limitQuota.value) {
-            return quotaResponse(false, currentTimeWindow, timeMap, limitQuota, count);
+            return quotaResponse(false, currentTimeWindow, limitQuota, 0, getResetSeconds(currentTimeWindow, timeMap, limitQuota));
         }
         timeMap.computeIfAbsent(currentTimeWindow, ignored -> new AtomicLong()).incrementAndGet();
         if (config.isHeadersAlwaysSet()) {
-            return quotaResponse(true, currentTimeWindow, timeMap, limitQuota, count + 1);
+            return quotaResponse(true, currentTimeWindow, limitQuota, limitQuota.value - count - 1,
+                    getResetSeconds(currentTimeWindow, timeMap, limitQuota));
         }
         return new RateLimitResponse(true, null);
     }
@@ -301,12 +312,10 @@ public class RateLimiter {
         return formatter.format(Instant.ofEpochSecond(currentTimeWindow).plusSeconds(reset));
     }
 
-    private RateLimitResponse quotaResponse(boolean allowed, long now, Map<Long, AtomicLong> buckets,
-                                            LimitQuota quota, long count) {
-        long reset = getResetSeconds(now, buckets, quota);
+    private RateLimitResponse quotaResponse(boolean allowed, long now, LimitQuota quota, long remaining, long reset) {
         Map<String, String> headers = new HashMap<>();
         headers.put(Constants.RATELIMIT_LIMIT, quota.value + "/" + quota.unit);
-        headers.put(Constants.RATELIMIT_REMAINING, String.valueOf(Math.max(0L, quota.value - count)));
+        headers.put(Constants.RATELIMIT_REMAINING, String.valueOf(remaining));
         headers.put(Constants.RATELIMIT_RESET, reset + "s");
         if (!allowed) {
             headers.put(Constants.RETRY_AFTER, formatter.format(Instant.ofEpochSecond(now).plusSeconds(reset)));
