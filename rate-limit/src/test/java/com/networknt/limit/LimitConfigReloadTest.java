@@ -3,88 +3,69 @@ package com.networknt.limit;
 import com.networknt.client.Http2Client;
 import com.networknt.client.simplepool.SimpleConnectionState;
 import com.networknt.config.Config;
-import com.networknt.exception.ClientException;
+import com.networknt.limit.key.KeyResolver;
+import io.undertow.server.HttpServerExchange;
 import io.undertow.Handlers;
 import io.undertow.Undertow;
 import io.undertow.UndertowOptions;
 import io.undertow.client.ClientConnection;
 import io.undertow.client.ClientRequest;
 import io.undertow.client.ClientResponse;
-import io.undertow.server.HttpHandler;
 import io.undertow.server.RoutingHandler;
 import io.undertow.util.Headers;
 import io.undertow.util.Methods;
-import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
-import org.xnio.IoUtils;
 import org.xnio.OptionMap;
 
+import java.net.InetSocketAddress;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Map;
+import java.util.concurrent.Executors;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 public class LimitConfigReloadTest {
-    static final Logger logger = LoggerFactory.getLogger(LimitConfigReloadTest.class);
-    static Undertow server = null;
-    static final String CONFIG_NAME = "limit";
-    static byte[] backup;
+    private Undertow server;
+    private URI uri;
+    private final Path configPath = Path.of("target/test-classes/config/limit.yml");
+    private byte[] backup;
+    private static volatile CountDownLatch entered;
+    private static volatile CountDownLatch resume;
 
-    @BeforeAll
-    public static void setUp() throws Exception {
-        Config.getInstance().clear();
-        if (server == null) {
-            logger.info("starting server");
-            // Backup config
-            java.nio.file.Path path = java.nio.file.Paths.get("target/test-classes/config/limit.yml");
-            if(java.nio.file.Files.exists(path)) {
-                backup = java.nio.file.Files.readAllBytes(path);
-            }
+    @BeforeEach
+    public void setUp() throws Exception {
+        backup = Files.readAllBytes(configPath);
+        reload(Map.of("key", "server", "rateLimit", "1/d", "errorCode", 429));
+        LimitHandler limitHandler = new LimitHandler();
+        limitHandler.setNext(getTestHandler());
+        server = Undertow.builder()
+                .setServerOption(UndertowOptions.ENABLE_HTTP2, true)
+                .addHttpListener(0, "localhost")
+                .setHandler(exchange -> exchange.dispatch(limitHandler))
+                .build();
+        server.start();
+        int port = ((InetSocketAddress) server.getListenerInfo().getFirst().getAddress()).getPort();
+        uri = URI.create("http://localhost:" + port);
+    }
 
-            // Load initial config
-            Config.getInstance().getMapper().writeValue(
-                    path.toFile(),
-                    java.util.Map.of(
-                            "enabled", true,
-                            "concurrentRequest", 1,
-                            "queueSize", -1,
-                            "errorCode", 429,
-                            "key", "server",
-                            "rateLimit", "1/s"
-                    )
-            );
-
-            HttpHandler handler = getTestHandler();
-            LimitHandler limitHandler = new LimitHandler();
-            limitHandler.setNext(handler);
-            handler = limitHandler;
-            server = Undertow.builder()
-                    .setServerOption(UndertowOptions.ENABLE_HTTP2, true)
-                    .addHttpListener(7080, "localhost")
-                    .setHandler(handler)
-                    .build();
-            server.start();
+    @AfterEach
+    public void tearDown() throws Exception {
+        try {
+            if (server != null) server.stop();
+        } finally {
+            if (backup != null) Files.write(configPath, backup);
+            Config.getInstance().clear();
         }
     }
 
-    @AfterAll
-    public static void tearDown() throws Exception {
-        if (server != null) {
-            try {
-                Thread.sleep(100);
-            } catch (InterruptedException ignored) {
-            }
-            server.stop();
-            logger.info("The server is stopped.");
-        }
-        // Restore config
-        if(backup != null) {
-            java.nio.file.Files.write(java.nio.file.Paths.get("target/test-classes/config/limit.yml"), backup);
-        }
+    private void reload(Map<String, Object> settings) throws Exception {
+        Config.getInstance().getMapper().writeValue(configPath.toFile(), settings);
         Config.getInstance().clear();
     }
 
@@ -96,88 +77,101 @@ public class LimitConfigReloadTest {
     }
 
     @Test
-    public void testLimitReload() throws Exception {
-        Assertions.assertEquals("1/s", Config.getInstance().getJsonMapConfig(CONFIG_NAME).get("rateLimit"),
-                "The fixture must override the preferred limit.yml resource");
-        // 1. Send first request - should success
-        Assertions.assertEquals(200, sendRequest());
-
-        // 2. Trigger rate limit (1/s) with concurrent requests
-        boolean rateLimited = false;
-        java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newFixedThreadPool(10);
-        java.util.List<java.util.concurrent.Callable<Integer>> tasks = java.util.Collections.nCopies(10, () -> {
-            try {
-                int code = sendRequest();
-                return code;
-            } catch (Exception e) {
-                return -1;
+    void unchangedConfigurationsServeRequestsWhileTheHandlerMonitorIsHeld() throws Exception {
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            for (String name : java.util.List.of(LimitConfig.CONFIG_NAME, "limit-handler-test")) {
+                LimitHandler handler = new LimitHandler(name);
+                handler.setNext(exchange -> exchange.setStatusCode(204));
+                synchronized (handler) {
+                    var pending = executor.submit(() -> {
+                        HttpServerExchange exchange = new HttpServerExchange(null).setRequestPath("/");
+                        handler.handleRequest(exchange);
+                        return exchange.getStatusCode();
+                    });
+                    Assertions.assertEquals(204, pending.get(5, TimeUnit.SECONDS));
+                }
             }
-        });
-        java.util.List<java.util.concurrent.Future<Integer>> futures = executor.invokeAll(tasks);
-        for(java.util.concurrent.Future<Integer> f : futures) {
-            if(f.get() == 429) {
-                rateLimited = true;
-                break;
-            }
-        }
-        executor.shutdown();
-
-        Assertions.assertTrue(rateLimited, "Should have triggered rate limit");
-
-
-        // 3. Update config to allow more requests (100/s)
-        Config.getInstance().getMapper().writeValue(
-                java.nio.file.Paths.get("target/test-classes/config/limit.yml").toFile(),
-                java.util.Map.of(
-                        "enabled", true,
-                        "concurrentRequest", 100,
-                        "queueSize", -1,
-                        "errorCode", 429,
-                        "key", "server",
-                        "rateLimit", "100/s"
-                )
-        );
-
-        // 4. Trigger reload
-        // Clear config cache to force reload from file
-        Config.getInstance().clear();
-
-        // Give a little time for whatever async refresh if any, though reload() is sync.
-        Thread.sleep(1100); // Sleep > 1s to start a fresh second for the rate limiter window
-
-        // 5. Send requests again - should success
-        // Send multiple requests to verify limit is indeed increased
-        for(int i=0; i<5; i++) {
-            Assertions.assertEquals(200, sendRequest(), "Request " + i + " should succeed after reload");
         }
     }
 
-    private int sendRequest() throws Exception {
+    @Test
+    public void testLimitReload() throws Exception {
+        Assertions.assertEquals(200, sendRequest("/"));
+        Assertions.assertEquals(429, sendRequest("/"));
+        Config.getInstance().clear();
+        Assertions.assertEquals(429, sendRequest("/"), "Refreshing the same exhausted day quota must retain usage");
+
+        reload(Map.of("key", "server", "rateLimit", "2/d", "errorCode", 429));
+        Assertions.assertEquals(200, sendRequest("/"));
+        Assertions.assertEquals(429, sendRequest("/"), "Raising the quota opens only the additional slot");
+
+        reload(Map.of("key", "server", "rateLimit", "1/d", "errorCode", 503));
+        Assertions.assertEquals(503, sendRequest("/"), "A reduced quota applies to outstanding usage");
+        reload(Map.of("key", "server", "rateLimit", "1/h", "errorCode", 429));
+        Assertions.assertEquals(200, sendRequest("/"), "A newly tracked time unit starts empty");
+        Assertions.assertEquals(429, sendRequest("/"));
+    }
+
+    public static class PausingResolver implements KeyResolver {
+        @Override
+        public String resolve(HttpServerExchange exchange) {
+            if (exchange.getRequestPath().equals("/paused")) {
+                entered.countDown();
+                try {
+                    Assertions.assertTrue(resume.await(10, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError(e);
+                }
+            }
+            return "shared";
+        }
+    }
+
+    public static class ReplacementResolver implements KeyResolver {
+        @Override
+        public String resolve(HttpServerExchange exchange) {
+            return "shared";
+        }
+    }
+
+    @Test
+    void inFlightRejectionUsesItsOriginalLimiterAndStatus() throws Exception {
+        entered = new CountDownLatch(1);
+        resume = new CountDownLatch(1);
+        reload(Map.of("key", "client", "clientIdKeyResolver", PausingResolver.class.getName(),
+                "rateLimit", "1/d", "errorCode", 429));
+        Assertions.assertEquals(200, sendRequest("/"));
+        try (var executor = Executors.newSingleThreadExecutor()) {
+            var pending = executor.submit(() -> sendRequest("/paused"));
+            try {
+                Assertions.assertTrue(entered.await(10, TimeUnit.SECONDS));
+                reload(Map.of("key", "client", "clientIdKeyResolver", ReplacementResolver.class.getName(),
+                        "rateLimit", "2/d", "errorCode", 503));
+                Assertions.assertEquals(200, sendRequest("/"));
+                Assertions.assertEquals(200, sendRequest("/"));
+                Assertions.assertEquals(503, sendRequest("/"));
+            } finally {
+                resume.countDown();
+            }
+            Assertions.assertEquals(429, pending.get(10, TimeUnit.SECONDS));
+        }
+    }
+
+    private int sendRequest(String path) throws Exception {
         final Http2Client client = Http2Client.getInstance();
         final CountDownLatch latch = new CountDownLatch(1);
-        final SimpleConnectionState.ConnectionToken token;
-
-        try {
-
-            token = client.borrow(new URI("http://localhost:7080"), Http2Client.WORKER, Http2Client.SSL, Http2Client.BUFFER_POOL, OptionMap.create(UndertowOptions.ENABLE_HTTP2, true));
-
-        } catch (Exception e) {
-
-            throw new ClientException(e);
-
-        }
-
+        final SimpleConnectionState.ConnectionToken token = client.borrow(uri, Http2Client.WORKER, Http2Client.SSL,
+                Http2Client.BUFFER_POOL, OptionMap.create(UndertowOptions.ENABLE_HTTP2, true));
         final ClientConnection connection = (ClientConnection) token.getRawConnection();
         final AtomicReference<ClientResponse> reference = new AtomicReference<>();
         try {
-            ClientRequest request = new ClientRequest().setPath("/").setMethod(Methods.GET);
+            ClientRequest request = new ClientRequest().setPath(path).setMethod(Methods.GET);
             request.getRequestHeaders().put(Headers.HOST, "localhost");
             connection.getIoThread().execute(() ->
                     connection.sendRequest(request, client.createClientCallback(reference, latch)));
             Assertions.assertTrue(latch.await(10, TimeUnit.SECONDS), "HTTP fixture response timed out");
-        } catch (Exception e) {
-            logger.error("Exception: ", e);
-            throw new ClientException(e);
+
         } finally {
 
             client.restore(token);
