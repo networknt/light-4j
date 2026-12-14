@@ -104,6 +104,19 @@ class PathDenyHandlerTest {
     }
 
     @Test
+    void rootSpecNotFoundDescriptionRemovesOneExtraLeadingSlash() throws Exception {
+        reload("""
+                enabled: true
+                rules:
+                  - path: /document/v1/exact
+                    status: 404
+                    notFoundBasePath: /
+                """);
+        String denied = responseBody(assertStatus("GET", "//document/v1/exact", 404));
+        assertTrue(denied.contains("Request path /document/v1/exact cannot be found in the spec."), denied);
+    }
+
+    @Test
     void comparesNormalizedPathsAndForwardsAnAllowedUriUnchanged() throws Exception {
         for (String path : new String[]{
                 "/document/v1/abc/def/",
