@@ -210,6 +210,69 @@ class RateLimiterHeaderTest {
     }
 
     @Test
+    void serverDefaultsShareAllWindowsAcrossUnmatchedPaths() {
+        LimitConfig config = config(LimitKey.SERVER, 2, TimeUnit.SECONDS);
+        config.setRateLimit(List.of(new LimitQuota(2, TimeUnit.SECONDS), new LimitQuota(3, TimeUnit.MINUTES)));
+        config.setServer(Map.of("/special", new LimitQuota(1, TimeUnit.HOURS)));
+        MutableClock clock = new MutableClock();
+        RateLimiter limiter = new RateLimiter(config, clock);
+        assertTrue(limiter.isAllowByServer("/a", config).isAllow());
+        assertTrue(limiter.isAllowByServer("/b", config).isAllow());
+        assertRejected(limiter.isAllowByServer("/c", config), clock, 1);
+        clock.advance(1);
+        assertTrue(limiter.isAllowByServer("/c", config).isAllow());
+        assertRejected(limiter.isAllowByServer("/a", config), clock, 59);
+        assertTrue(limiter.isAllowByServer("/special/a", config).isAllow());
+        assertRejected(limiter.isAllowByServer("/special/b", config), clock, 3600);
+        clock.advance(59);
+        assertTrue(limiter.isAllowByServer("/b", config).isAllow());
+    }
+
+    @Test
+    void sweepRemovesIdleKeysOnlyAfterTheirLongestWindowExpires() throws ReflectiveOperationException {
+        LimitConfig config = config(LimitKey.CLIENT, 1, TimeUnit.SECONDS);
+        config.setRateLimit(List.of(new LimitQuota(1, TimeUnit.SECONDS), new LimitQuota(1, TimeUnit.HOURS)));
+        MutableClock clock = new MutableClock();
+        RateLimiter limiter = new RateLimiter(config, clock);
+        assertTrue(limiter.isAllowDirect("idle", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
+        Map<?, ?> counters = directCounters(limiter);
+        clock.advance(60);
+        assertTrue(limiter.isAllowDirect("later", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
+        assertRejected(limiter.isAllowDirect("idle", "/", RateLimiter.CLIENT_TYPE, config), clock, 3540);
+        clock.advance(3540);
+        assertTrue(limiter.isAllowDirect("new", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
+        assertFalse(counters.containsKey("idle"));
+        assertRejected(limiter.isAllowDirect("later", "/", RateLimiter.CLIENT_TYPE, config), clock, 60);
+    }
+
+    @Test
+    void simultaneousExpirationsDrainInBatchesAndAnExtendedDeadlineSurvives() throws ReflectiveOperationException {
+        LimitConfig config = config(LimitKey.CLIENT, 2, TimeUnit.MINUTES);
+        MutableClock clock = new MutableClock();
+        RateLimiter limiter = new RateLimiter(config, clock);
+        Map<?, ?> counters = directCounters(limiter);
+        for (int i = 0; i < 100; i++) {
+            assertTrue(limiter.isAllowDirect("idle-" + i, "/", RateLimiter.CLIENT_TYPE, config).isAllow());
+        }
+        assertTrue(limiter.isAllowDirect("active", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
+        clock.advance(30);
+        assertTrue(limiter.isAllowDirect("active", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
+        clock.advance(30);
+        assertTrue(limiter.isAllowDirect("active", "/", RateLimiter.CLIENT_TYPE, config).isAllow());
+        assertTrue(counters.size() > 1 && counters.size() < 101);
+        for (int i = 0; i < 100; i++) {
+            assertRejected(limiter.isAllowDirect("active", "/", RateLimiter.CLIENT_TYPE, config), clock, 30);
+        }
+        assertEquals(java.util.Set.of("active"), counters.keySet());
+    }
+
+    private static Map<?, ?> directCounters(RateLimiter limiter) throws ReflectiveOperationException {
+        var field = RateLimiter.class.getDeclaredField("directTimeMap");
+        field.setAccessible(true);
+        return (Map<?, ?>) field.get(limiter);
+    }
+
+    @Test
     void zeroQuotaRejectsWithEmptyAndPreviouslyActiveWindows() {
         for (LimitKey key : List.of(LimitKey.SERVER, LimitKey.ADDRESS)) {
             for (TimeUnit unit : List.of(TimeUnit.SECONDS, TimeUnit.MINUTES, TimeUnit.HOURS, TimeUnit.DAYS)) {
@@ -218,15 +281,21 @@ class RateLimiterHeaderTest {
                 MutableClock clock = new MutableClock();
                 RateLimiter limiter = new RateLimiter(config, clock);
                 long window = unit.toSeconds(1);
-                assertRejected(request(limiter, config), clock, window);
+                assertBlocked(request(limiter, config), unit);
                 config.setRateLimit(List.of(new LimitQuota(1, unit)));
                 assertTrue(request(limiter, config).isAllow());
                 config.setRateLimit(List.of(new LimitQuota(0, unit)));
-                assertRejected(request(limiter, config), clock, window);
+                assertBlocked(request(limiter, config), unit);
                 clock.advance(window);
-                assertRejected(request(limiter, config), clock, window);
+                assertBlocked(request(limiter, config), unit);
             }
         }
+    }
+
+    private static void assertBlocked(RateLimitResponse response, TimeUnit unit) {
+        assertFalse(response.isAllow());
+        assertEquals(Map.of(Constants.RATELIMIT_LIMIT, "0/" + unit,
+                Constants.RATELIMIT_REMAINING, "0"), response.getHeaders());
     }
 
     private static LimitConfig config(LimitKey key, int quota, TimeUnit unit) {
