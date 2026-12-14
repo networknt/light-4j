@@ -1,0 +1,55 @@
+{
+  "$schema" : "http://json-schema.org/draft-07/schema#",
+  "type" : "object",
+  "required" : [ "enabled", "rules" ],
+  "properties" : {
+    "enabled" : {
+      "type" : "boolean",
+      "description" : "Enable the path-deny middleware.",
+      "default" : false
+    },
+    "rules" : {
+      "type" : "array",
+      "description" : "Path-deny rules in evaluation order. Use a YAML list or a JSON array string.",
+      "default" : [ ],
+      "items" : {
+        "type" : "object",
+        "properties" : {
+          "path" : {
+            "type" : "string",
+            "description" : "Absolute decoded path without a query or fragment.",
+            "pattern" : "^/[^?#]*$"
+          },
+          "match" : {
+            "type" : "string",
+            "description" : "Exact, path-segment prefix, or Undertow template matching.",
+            "default" : "exact",
+            "pattern" : "^(exact|prefix|template)$"
+          },
+          "methods" : {
+            "type" : "array",
+            "description" : "HTTP methods. An empty list matches all methods. GET also matches HEAD.",
+            "default" : [ ],
+            "items" : {
+              "type" : "string",
+              "pattern" : "[!#$%&'*+.^_`|~0-9A-Za-z-]+"
+            }
+          },
+          "status" : {
+            "type" : "integer",
+            "description" : "403 for forbidden or 404 for the gateway's standard path-not-found response.",
+            "default" : 403,
+            "minimum" : 403,
+            "maximum" : 404,
+            "format" : "int32"
+          },
+          "notFoundBasePath" : {
+            "type" : "string",
+            "description" : "Optional literal OpenAPI base path for a 404 rule. Use / for a root-mounted spec.",
+            "pattern" : "^/[^?#]*$"
+          }
+        }
+      }
+    }
+  }
+}

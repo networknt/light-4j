@@ -62,13 +62,7 @@ public interface LightHttpHandler extends HttpHandler {
      * @param args     Arguments for formatting the error description.
      */
     default void setExchangeStatus(HttpServerExchange exchange, String code, final Object... args) {
-        var status = new Status(code, args);
-
-        // There is no entry in status.yml for this particular error code.
-        if (status.getStatusCode() == 0)
-            status = new Status(ERROR_NOT_DEFINED, code);
-
-        setExchangeStatus(exchange, status);
+        setExchangeStatus(exchange, resolveStatus(code, args));
     }
 
     /**
@@ -90,6 +84,16 @@ public interface LightHttpHandler extends HttpHandler {
         setExchangeStatus(exchange, status);
     }
 
+    private static Status resolveStatus(String code, Object... args) {
+        var status = new Status(code, args);
+        return status.getStatusCode() == 0 ? new Status(ERROR_NOT_DEFINED, code) : status;
+    }
+
+    /** Sends a standard error response with caller-controlled error logging. */
+    default void setExchangeStatus(HttpServerExchange exchange, boolean logError, String code, Object... args) {
+        writeExchangeStatus(exchange, resolveStatus(code, args), logError);
+    }
+
     /**
      * There are situations that the downstream service returns an error status response and we just
      * want to bubble up to the caller and eventually to the original caller.
@@ -98,6 +102,10 @@ public interface LightHttpHandler extends HttpHandler {
      * @param status The Status object containing error details.
      */
     default void setExchangeStatus(HttpServerExchange ex, Status status) {
+        writeExchangeStatus(ex, status, true);
+    }
+
+    private void writeExchangeStatus(HttpServerExchange ex, Status status, boolean logError) {
         // Wrap default status into custom status if the implementation of StatusWrapper was provided
         StatusWrapper statusWrapper;
 
@@ -115,7 +123,7 @@ public interface LightHttpHandler extends HttpHandler {
 
         var elements = Thread.currentThread().getStackTrace();
 
-        if (logger.isErrorEnabled())
+        if (logError && logger.isErrorEnabled())
             logger.error(status.toString());
 
         // in case to trace where the status is created, enable the trace level logging to diagnose.

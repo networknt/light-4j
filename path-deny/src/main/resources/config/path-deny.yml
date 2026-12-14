@@ -1,0 +1,11 @@
+# Install com.networknt.pathdeny.PathDenyHandler in the gateway chain after exception
+# and correlation and before security, rate limiting, and routing.
+enabled: ${path-deny.enabled:false}
+
+# First matching rule wins. Defaults are exact, all methods, and 403.
+# Paths are compared case-insensitively after percent decoding the request URI,
+# collapsing repeated and trailing slashes, and resolving dot segments.
+# Keep configured paths in decoded form. Prefixes match at segment boundaries.
+# Templates use Undertow path parameters, for example /document/v1/{id}/private.
+# Rules can be supplied as a YAML list or a JSON array in values.yml.
+rules: ${path-deny.rules:[]}
