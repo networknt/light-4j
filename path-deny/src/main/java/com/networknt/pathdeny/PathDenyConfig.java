@@ -151,7 +151,14 @@ final class PathDenyConfig {
                 throw new ConfigException("Path-deny rule notFoundBasePath must be a literal absolute path");
             }
             // Keep the root prefix so the formatter can remove one extra leading slash.
-            return basePath.equals("/") ? basePath : basePath.replaceFirst("/+$", "");
+            if (basePath.equals("/")) {
+                return basePath;
+            }
+            int end = basePath.length();
+            while (end > 0 && basePath.charAt(end - 1) == '/') {
+                end--;
+            }
+            return basePath.substring(0, end);
         }
 
         String notFoundPath(String requestUri, String requestPath) {

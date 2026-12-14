@@ -34,7 +34,7 @@ class PathDenyHandlerTest {
                   - path: /document/v1/exact
                     methods: [get]
                     status: 404
-                    notFoundBasePath: /document/v1
+                    notFoundBasePath: /document/v1///
                   - path: /document/v1/private
                     match: prefix
                   - path: /document/v1/upload
