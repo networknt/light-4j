@@ -12,6 +12,7 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.util.HashMap;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 
@@ -83,6 +84,32 @@ class ConcurrentHashSetTest {
     }
 
     @Test
+    void restoresIndependentSetsFromSharedBackingMap() throws Exception {
+        ConcurrentMap<String, Object> shared = new ConcurrentHashMap<>();
+        shared.put("alpha", "marker");
+        ConcurrentHashSet<String> first = new ConcurrentHashSet<>();
+        byte[] bytes = writeWithBackingMap(shared, first, new ConcurrentHashSet<String>(), shared, first);
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
+            @SuppressWarnings("unchecked")
+            Set<String> left = assertInstanceOf(ConcurrentHashSet.class, in.readObject());
+            @SuppressWarnings("unchecked")
+            Set<String> right = assertInstanceOf(ConcurrentHashSet.class, in.readObject());
+            ConcurrentMap<?, ?> external = assertInstanceOf(ConcurrentMap.class, in.readObject());
+            assertSame(left, in.readObject());
+            assertEquals(Set.of("alpha"), left);
+            assertEquals(left, right);
+
+            assertTrue(left.remove("alpha"));
+            assertTrue(right.contains("alpha"));
+            assertTrue(right.add("beta"));
+            assertTrue(left.isEmpty());
+            assertEquals(Set.of("alpha"), external.keySet());
+            external.clear();
+            assertEquals(Set.of("alpha", "beta"), right);
+        }
+    }
+
+    @Test
     void rejectsMissingBackingMap() throws Exception {
         assertInvalidBackingMap(null);
     }
@@ -117,6 +144,13 @@ class ConcurrentHashSetTest {
     }
 
     private void assertInvalidBackingMap(Object replacement) throws Exception {
+        byte[] bytes = writeWithBackingMap(replacement, new ConcurrentHashSet<String>());
+        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes))) {
+            assertThrows(InvalidObjectException.class, in::readObject);
+        }
+    }
+
+    private byte[] writeWithBackingMap(Object replacement, Object... objects) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         try (ObjectOutputStream out = new ObjectOutputStream(bytes) {
             {
@@ -128,11 +162,11 @@ class ConcurrentHashSetTest {
                 return obj instanceof ConcurrentMap<?, ?> ? replacement : obj;
             }
         }) {
-            out.writeObject(new ConcurrentHashSet<String>());
+            for (Object object : objects) {
+                out.writeObject(object);
+            }
         }
-        try (ObjectInputStream in = new ObjectInputStream(new ByteArrayInputStream(bytes.toByteArray()))) {
-            assertThrows(InvalidObjectException.class, in::readObject);
-        }
+        return bytes.toByteArray();
     }
 }
 
