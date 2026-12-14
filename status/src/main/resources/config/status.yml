@@ -636,12 +636,6 @@ ERR10098:
   code: ERR10098
   message: REQUEST_PATH_DENIED
   description: Access to the requested path is forbidden.
-ERR10099:
-  statusCode: 404
-  code: ERR10099
-  message: REQUEST_PATH_NOT_FOUND
-  description: The requested path was not found.
-
 
 # 11000-11499 swagger-validator errors
 ERR11000:

@@ -25,16 +25,23 @@ rules:
 
 The first matching rule wins. Rules default to exact matching, all HTTP
 methods, and a 403 response. An empty method list matches all methods.
+Method names are case-insensitive. A GET rule also blocks HEAD. A 404
+rule uses the standard gateway path-not-found status, `ERR10007`.
 Prefix rules match a complete path segment and its descendants. Templates
 use Undertow path parameters, including parameters between static segments.
 
 The handler compares paths case-insensitively, percent-decodes the inbound
 URI path once as UTF-8, collapses repeated and trailing slashes, and
-resolves dot segments for matching. Use decoded paths in rules. Allowed
-requests continue through the chain with their original URI. A blocked
-request records its method and path at WARN and ends before downstream
-handlers run.
+resolves dot segments for matching. Use decoded paths in rules. The
+backend must decode the forwarded URI path at most once and treat
+backslashes literally. Allowed requests keep their original URI.
+Blocked requests end before downstream handlers run. Each handler
+instance logs at most one WARN per minute with the blocked method and
+path and the count of additional denials since its previous warning.
 
 The middleware is disabled by default. Changes to rules take effect when
-the config cache reloads. If the middleware was disabled when the framework
-built the chain, rebuild the chain to enable it.
+the config cache reloads. Invalid rules prevent startup. If an otherwise
+readable configuration contains invalid rules during reload, the handler
+keeps its last valid rules and logs the rejected config revision once.
+If the middleware was disabled when the framework built the chain, rebuild
+the chain to enable it.

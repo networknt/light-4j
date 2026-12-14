@@ -1,8 +1,10 @@
 package com.networknt.pathdeny;
 
 import com.networknt.config.Config;
+import com.networknt.config.ConfigException;
 import io.undertow.Undertow;
 import io.undertow.UndertowOptions;
+import io.undertow.util.Methods;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -13,7 +15,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class PathDenyHandlerTest {
@@ -30,7 +34,7 @@ class PathDenyHandlerTest {
                 rules:
                   - path: /document/v1/abc/def
                   - path: /document/v1/exact
-                    methods: [GET]
+                    methods: [get]
                     status: 404
                   - path: /document/v1/private
                     match: prefix
@@ -46,7 +50,13 @@ class PathDenyHandlerTest {
                 """);
 
         PathDenyHandler handler = new PathDenyHandler("path-deny-test");
-        handler.setNext(exchange -> exchange.getResponseSender().send(exchange.getRequestURI()));
+        handler.setNext(exchange -> {
+            if (exchange.getRequestMethod().equals(Methods.GET) && exchange.getRequestPath().equals("/document/v1/exact")) {
+                handler.setExchangeStatus(exchange, "ERR10007", exchange.getRequestPath());
+            } else {
+                exchange.getResponseSender().send(exchange.getRequestURI());
+            }
+        });
         server = Undertow.builder()
                 .addHttpListener(0, "127.0.0.1")
                 .setServerOption(UndertowOptions.DECODE_SLASH, false)
@@ -74,9 +84,8 @@ class PathDenyHandlerTest {
     @Test
     void matchesExactPrefixAndTemplateWithOptionalMethodFilters() throws Exception {
         assertStatus("PATCH", "/document/v1/abc/def", 403);
-        String hidden = assertStatus("GET", "/document/v1/exact", 404);
-        assertTrue(hidden.contains("ERR10099"), hidden);
-        assertFalse(hidden.contains("/document/v1/exact"), hidden);
+        assertStatus("GET", "/document/v1/exact", 404);
+        assertStatus("HEAD", "/document/v1/exact", 404);
         assertStatus("POST", "/document/v1/exact", 200);
 
         assertStatus("GET", "/document/v1/private", 403);
@@ -89,6 +98,15 @@ class PathDenyHandlerTest {
         assertStatus("GET", "/document/v1/123/receipt", 200);
         assertStatus("GET", "/document/v1/456/internal", 403);
         assertStatus("GET", "/document/v1/456/other", 200);
+    }
+
+    @Test
+    void deniedNotFoundUsesTheSameBodyAsAnOrdinaryGatewayMiss() throws Exception {
+        String path = "/document/v1/exact";
+        String denied = responseBody(assertStatus("GET", path, 404));
+        assertTrue(denied.contains("ERR10007"), denied);
+        reload("enabled: false");
+        assertEquals(responseBody(assertStatus("GET", path, 404)), denied);
     }
 
     @Test
@@ -128,6 +146,27 @@ class PathDenyHandlerTest {
                   - path: /document/v1/reloaded
                 """);
         assertStatus("GET", "/document/v1/reloaded", 200);
+    }
+
+    @Test
+    void invalidRulesFailAtStartupAndKeepTheLastValidRulesDuringReload() throws Exception {
+        reload("""
+                enabled: true
+                rules:
+                  - path: /document/v1/unrelated
+                  - path: /document/v1/abc/def
+                    status: 401
+                """);
+        assertThrows(ConfigException.class, () -> new PathDenyHandler("path-deny-test"));
+        assertStatus("GET", "/document/v1/abc/def", 403);
+        assertStatus("GET", "/document/v1/unrelated", 200);
+
+        reload("enabled: true");
+        assertStatus("GET", "/document/v1/abc/def", 200);
+    }
+
+    private static String responseBody(String response) {
+        return response.substring(response.indexOf("\r\n\r\n") + 4);
     }
 
     private void reload(String config) throws Exception {
