@@ -104,6 +104,25 @@ public class LimitHandlerTest {
 
     @Test
     public void testOneRequest() throws Exception {
+        ClientResponse response = sendRequest("/");
+        int statusCode = response.getResponseCode();
+        String body = response.getAttachment(Http2Client.RESPONSE_BODY);
+        Assertions.assertEquals(200, statusCode);
+        if(statusCode == 200) {
+            Assertions.assertEquals("OK", body);
+        }
+    }
+
+    @Test
+    public void zeroQuotaOmitsRetryAndResetOnHttpResponse() throws Exception {
+        ClientResponse response = sendRequest("/blocked");
+        Assertions.assertEquals(429, response.getResponseCode());
+        Assertions.assertEquals("0", response.getResponseHeaders().getFirst("RateLimit-Remaining"));
+        Assertions.assertFalse(response.getResponseHeaders().contains("Retry-After"));
+        Assertions.assertFalse(response.getResponseHeaders().contains("RateLimit-Reset"));
+    }
+
+    private ClientResponse sendRequest(String path) throws Exception {
         final Http2Client client = Http2Client.getInstance();
         final CountDownLatch latch = new CountDownLatch(1);
         final SimpleConnectionState.ConnectionToken token;
@@ -121,7 +140,7 @@ public class LimitHandlerTest {
         final ClientConnection connection = (ClientConnection) token.getRawConnection();
         final AtomicReference<ClientResponse> reference = new AtomicReference<>();
         try {
-            ClientRequest request = new ClientRequest().setPath("/").setMethod(Methods.GET);
+            ClientRequest request = new ClientRequest().setPath(path).setMethod(Methods.GET);
             request.getRequestHeaders().put(Headers.HOST, "localhost");
             connection.getIoThread().execute(() ->
                     connection.sendRequest(request, client.createClientCallback(reference, latch)));
@@ -134,12 +153,7 @@ public class LimitHandlerTest {
             client.restore(token);
 
         }
-        int statusCode = reference.get().getResponseCode();
-        String body = reference.get().getAttachment(Http2Client.RESPONSE_BODY);
-        Assertions.assertEquals(200, statusCode);
-        if(statusCode == 200) {
-            Assertions.assertEquals("OK", body);
-        }
+        return reference.get();
     }
 
     public String callApi() throws Exception {
