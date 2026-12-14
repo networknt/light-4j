@@ -42,6 +42,11 @@
             "minimum" : 403,
             "maximum" : 404,
             "format" : "int32"
+          },
+          "notFoundBasePath" : {
+            "type" : "string",
+            "description" : "Optional literal OpenAPI base path for a 404 rule. Use / for a root-mounted spec.",
+            "pattern" : "^/[^?#]*$"
           }
         }
       }

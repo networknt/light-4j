@@ -16,6 +16,7 @@ rules:
   - path: /document/v1/abc/def
     match: exact
     status: 404
+    notFoundBasePath: /document/v1
   - path: /document/v1/private
     match: prefix
   - path: /document/v1/{id}/review
@@ -27,6 +28,11 @@ The first matching rule wins. Rules default to exact matching, all HTTP
 methods, and a 403 response. An empty method list matches all methods.
 Method names are case-insensitive. A GET rule also blocks HEAD. A 404
 rule uses the standard gateway path-not-found status, `ERR10007`.
+If a matching OpenAPI spec handles ordinary misses, set the rule's
+`notFoundBasePath` to that spec's literal base path (use `/` for a
+root-mounted spec). This formats the description with the raw,
+spec-relative URI. Omit the setting for configurations whose ordinary
+gateway miss uses the full parsed request path.
 Prefix rules match a complete path segment and its descendants. Templates
 use Undertow path parameters, including parameters between static segments.
 

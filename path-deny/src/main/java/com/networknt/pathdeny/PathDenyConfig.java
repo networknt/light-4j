@@ -113,6 +113,10 @@ final class PathDenyConfig {
                 description = "403 for forbidden or 404 for the gateway's standard path-not-found response.")
         private final int status;
 
+        @StringField(configFieldName = "notFoundBasePath", pattern = "^/[^?#]*$",
+                description = "Optional literal OpenAPI base path for a 404 rule. Use / for a root-mounted spec.")
+        private final String notFoundBasePath;
+
         private final PathTemplateMatcher<Boolean> template;
 
         Rule(Map<?, ?> rule) {
@@ -134,7 +138,31 @@ final class PathDenyConfig {
                 case "404" -> 404;
                 default -> throw new ConfigException("Path-deny rule status must be 403 or 404");
             };
+            notFoundBasePath = parseNotFoundBasePath(rule.get("notFoundBasePath"));
             methods = parseMethods(rule.get("methods"));
+        }
+
+        private static String parseNotFoundBasePath(Object value) {
+            if (value == null) {
+                return null;
+            }
+            if (!(value instanceof String basePath) || !basePath.startsWith("/")
+                    || basePath.contains("?") || basePath.contains("#")) {
+                throw new ConfigException("Path-deny rule notFoundBasePath must be a literal absolute path");
+            }
+            return basePath.replaceFirst("/+$", "");
+        }
+
+        String notFoundPath(String requestUri, String requestPath) {
+            if (notFoundBasePath == null) {
+                return requestPath;
+            }
+            // OpenAPI formats a miss against the raw URI after stripping the base at a segment boundary.
+            String relative = requestUri;
+            if (requestUri.equals(notFoundBasePath) || requestUri.startsWith(notFoundBasePath + "/")) {
+                relative = requestUri.substring(notFoundBasePath.length());
+            }
+            return relative.startsWith("/") ? relative : "/" + relative;
         }
 
         private static Set<String> parseMethods(Object value) {

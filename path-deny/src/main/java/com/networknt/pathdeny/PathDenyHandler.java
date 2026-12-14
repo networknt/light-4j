@@ -83,7 +83,7 @@ public class PathDenyHandler implements MiddlewareHandler, HandlerChainValidator
         }
         logDenial(method, rawPath);
         if (rule.status() == 404) {
-            setExchangeStatus(exchange, false, "ERR10007", exchange.getRequestPath());
+            setExchangeStatus(exchange, false, "ERR10007", rule.notFoundPath(exchange.getRequestURI(), exchange.getRequestPath()));
         } else {
             setExchangeStatus(exchange, false, "ERR10098");
         }

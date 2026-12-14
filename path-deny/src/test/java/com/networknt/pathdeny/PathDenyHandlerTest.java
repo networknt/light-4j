@@ -4,7 +4,6 @@ import com.networknt.config.Config;
 import com.networknt.config.ConfigException;
 import io.undertow.Undertow;
 import io.undertow.UndertowOptions;
-import io.undertow.util.Methods;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -15,7 +14,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -36,6 +34,7 @@ class PathDenyHandlerTest {
                   - path: /document/v1/exact
                     methods: [get]
                     status: 404
+                    notFoundBasePath: /document/v1
                   - path: /document/v1/private
                     match: prefix
                   - path: /document/v1/upload
@@ -50,13 +49,7 @@ class PathDenyHandlerTest {
                 """);
 
         PathDenyHandler handler = new PathDenyHandler("path-deny-test");
-        handler.setNext(exchange -> {
-            if (exchange.getRequestMethod().equals(Methods.GET) && exchange.getRequestPath().equals("/document/v1/exact")) {
-                handler.setExchangeStatus(exchange, "ERR10007", exchange.getRequestPath());
-            } else {
-                exchange.getResponseSender().send(exchange.getRequestURI());
-            }
-        });
+        handler.setNext(exchange -> exchange.getResponseSender().send(exchange.getRequestURI()));
         server = Undertow.builder()
                 .addHttpListener(0, "127.0.0.1")
                 .setServerOption(UndertowOptions.DECODE_SLASH, false)
@@ -101,12 +94,13 @@ class PathDenyHandlerTest {
     }
 
     @Test
-    void deniedNotFoundUsesTheSameBodyAsAnOrdinaryGatewayMiss() throws Exception {
-        String path = "/document/v1/exact";
-        String denied = responseBody(assertStatus("GET", path, 404));
+    void notFoundDescriptionUsesRawSpecRelativePathWhenConfigured() throws Exception {
+        String denied = responseBody(assertStatus("GET", "/document/v1/%65xact", 404));
         assertTrue(denied.contains("ERR10007"), denied);
-        reload("enabled: false");
-        assertEquals(responseBody(assertStatus("GET", path, 404)), denied);
+        assertTrue(denied.contains("Request path /%65xact cannot be found in the spec."), denied);
+
+        String unmounted = responseBody(assertStatus("DELETE", "/document/v1/1%32/receipt", 404));
+        assertTrue(unmounted.contains("Request path /document/v1/12/receipt cannot be found in the spec."), unmounted);
     }
 
     @Test
