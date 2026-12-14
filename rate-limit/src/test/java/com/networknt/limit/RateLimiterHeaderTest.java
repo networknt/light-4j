@@ -180,7 +180,33 @@ class RateLimiterHeaderTest {
         // The rejection by the minute quota must leave the second quota's last slot available.
         config.setRateLimit(List.of(new LimitQuota(2, TimeUnit.SECONDS), new LimitQuota(4, TimeUnit.MINUTES)));
         assertTrue(request(limiter, config).isAllow());
-        assertRejected(request(limiter, config), clock, 1);
+        assertRejected(request(limiter, config), clock, 59);
+    }
+
+    @Test
+    void tiedClientQuotasReportTheLongestWaitInEitherOrder() {
+        LimitQuota second = new LimitQuota(2, TimeUnit.SECONDS);
+        LimitQuota minute = new LimitQuota(2, TimeUnit.MINUTES);
+        for (List<LimitQuota> quotas : List.of(List.of(second, minute), List.of(minute, second))) {
+            LimitConfig config = config(LimitKey.CLIENT, 2, TimeUnit.SECONDS);
+            config.setRateLimit(quotas);
+            MutableClock clock = new MutableClock();
+            RateLimiter limiter = new RateLimiter(config, clock);
+            for (int remaining = 1; remaining >= 0; remaining--) {
+                RateLimitResponse response = request(limiter, config);
+                assertTrue(response.isAllow());
+                assertEquals(Map.of(Constants.RATELIMIT_LIMIT, "2/MINUTES",
+                        Constants.RATELIMIT_REMAINING, String.valueOf(remaining),
+                        Constants.RATELIMIT_RESET, "60s"), response.getHeaders());
+            }
+            RateLimitResponse rejected = request(limiter, config);
+            assertRejected(rejected, clock, 60);
+            assertEquals("2/MINUTES", rejected.getHeaders().get(Constants.RATELIMIT_LIMIT));
+            clock.advance(59);
+            assertRejected(request(limiter, config), clock, 1);
+            clock.advance(1);
+            assertTrue(request(limiter, config).isAllow());
+        }
     }
 
     @Test
