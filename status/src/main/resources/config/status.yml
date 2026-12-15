@@ -631,7 +631,11 @@ ERR10097:
   code: ERR10097
   message: HMAC_REQUEST_BODY_CHANGED
   description: The buffered request body changed after HMAC verification.
-
+ERR10098:
+  statusCode: 403
+  code: ERR10098
+  message: REQUEST_PATH_DENIED
+  description: Access to the requested path is forbidden.
 
 # 11000-11499 swagger-validator errors
 ERR11000:

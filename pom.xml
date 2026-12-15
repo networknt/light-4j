@@ -186,6 +186,7 @@
         <module>cors</module>
         <module>cluster</module>
         <module>rate-limit</module>
+        <module>path-deny</module>
         <module>limit-config</module>
         <module>decryptor</module>
         <module>common</module>
@@ -471,6 +472,11 @@
             <dependency>
                 <groupId>com.networknt</groupId>
                 <artifactId>rate-limit</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>com.networknt</groupId>
+                <artifactId>path-deny</artifactId>
                 <version>${project.version}</version>
             </dependency>
             <dependency>
