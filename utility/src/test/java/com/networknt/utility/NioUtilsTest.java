@@ -18,11 +18,15 @@ package com.networknt.utility;
 
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.zip.ZipFile;
 
 /**
  * Created by steve on 12/07/17.
@@ -61,6 +65,53 @@ public class NioUtilsTest {
         ByteBuffer bb = NioUtils.toByteBuffer(s);
         String n = new String(bb.array(), StandardCharsets.UTF_8);
         Assertions.assertEquals(s, n);
+    }
+
+    @Test
+    public void testCreateArchiveInWorkingDirectory() throws IOException {
+        Path archive = Files.createTempFile(Path.of("."), "nio-utils-", ".zip").getFileName();
+        try {
+            Files.delete(archive);
+            NioUtils.create(archive.toString());
+            try (ZipFile zip = new ZipFile(archive.toFile())) {
+                Assertions.assertEquals(0, zip.size());
+            }
+            NioUtils.list(archive.toString());
+        } finally {
+            Files.deleteIfExists(archive);
+        }
+    }
+
+    @Test
+    public void testArchivePathWithSpecialCharacters(@TempDir Path tempDir) throws IOException {
+        Path archive = tempDir.resolve("archive space # %.zip");
+        NioUtils.create(archive.toString());
+        try (ZipFile zip = new ZipFile(archive.toFile())) {
+            Assertions.assertEquals(0, zip.size());
+        }
+        NioUtils.list(archive.toString());
+        Path destination = tempDir.resolve("extracted");
+        NioUtils.unzip(archive.toString(), destination.toString());
+        Assertions.assertTrue(Files.isDirectory(destination));
+    }
+
+    @Test
+    public void testArchiveRoundTripUnderBangDirectory(@TempDir Path tempDir) throws IOException {
+        Path archive = tempDir.resolve("archive!").resolve("data.zip");
+        Path source = Files.createTempFile(Path.of("."), "nio-roundtrip-", ".txt").getFileName();
+        try {
+            Files.writeString(source, "first");
+            NioUtils.create(archive.toString(), source.toString());
+            Assertions.assertTrue(Files.isRegularFile(archive));
+            Assertions.assertFalse(Files.exists(tempDir.resolve("archive")));
+            Files.writeString(source, "updated");
+            NioUtils.create(archive.toString(), source.toString());
+            Path destination = tempDir.resolve("out");
+            NioUtils.unzip(archive.toString(), destination.toString());
+            Assertions.assertEquals("updated", Files.readString(destination.resolve(source)));
+        } finally {
+            Files.deleteIfExists(source);
+        }
     }
 
 }
