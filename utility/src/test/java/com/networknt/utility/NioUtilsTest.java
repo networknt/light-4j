@@ -25,6 +25,7 @@ import java.net.URL;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.zip.ZipFile;
 
@@ -112,6 +113,26 @@ public class NioUtilsTest {
         } finally {
             Files.deleteIfExists(source);
         }
+    }
+
+    @Test
+    public void testListMissingArchiveDoesNotCreateParent(@TempDir Path tempDir) {
+        Path parent = tempDir.resolve("missing").resolve("nested");
+        Path archive = parent.resolve("data.zip");
+        Assertions.assertThrows(NoSuchFileException.class, () -> NioUtils.list(archive.toString()));
+        Assertions.assertFalse(Files.exists(tempDir.resolve("missing")));
+    }
+
+    @Test
+    public void testUnzipMissingArchiveDoesNotCreateDirectories(@TempDir Path tempDir) {
+        Path parent = tempDir.resolve("missing").resolve("nested");
+        Path archive = parent.resolve("data.zip");
+        Path destination = tempDir.resolve("output").resolve("nested");
+        Assertions.assertThrows(NoSuchFileException.class,
+                () -> NioUtils.unzip(archive.toString(), destination.toString()));
+        Assertions.assertAll(
+                () -> Assertions.assertFalse(Files.exists(tempDir.resolve("missing"))),
+                () -> Assertions.assertFalse(Files.exists(tempDir.resolve("output"))));
     }
 
 }
