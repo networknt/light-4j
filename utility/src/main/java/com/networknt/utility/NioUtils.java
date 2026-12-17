@@ -58,7 +58,7 @@ public class NioUtils {
 
         // convert the filename to a URI
         final Path path = Paths.get(zipFilename).toAbsolutePath();
-        if(path.getParent() != null && Files.notExists(path.getParent())) {
+        if(create && path.getParent() != null && Files.notExists(path.getParent())) {
             Files.createDirectories(path.getParent());
         }
         final URI uri = URI.create("jar:" + path.toUri().toASCIIString().replace("!", "%21"));
@@ -81,13 +81,12 @@ public class NioUtils {
             throws IOException{
 
         final Path destDir = Paths.get(destDirname);
-        //if the destination doesn't exist, create it
-        if(Files.notExists(destDir)){
-            if(logger.isDebugEnabled()) logger.debug(destDir + " does not exist. Creating...");
-            Files.createDirectories(destDir);
-        }
-
         try (FileSystem zipFileSystem = createZipFileSystem(zipFilename, false)){
+            //if the destination doesn't exist, create it
+            if(Files.notExists(destDir)){
+                if(logger.isDebugEnabled()) logger.debug(destDir + " does not exist. Creating...");
+                Files.createDirectories(destDir);
+            }
             final Path root = zipFileSystem.getPath("/");
 
             //walk the zip file tree and copy files to the destination
