@@ -57,11 +57,11 @@ public class NioUtils {
     private static FileSystem createZipFileSystem(String zipFilename, boolean create) throws IOException {
 
         // convert the filename to a URI
-        final Path path = Paths.get(zipFilename);
-        if(Files.notExists(path.getParent())) {
+        final Path path = Paths.get(zipFilename).toAbsolutePath();
+        if(path.getParent() != null && Files.notExists(path.getParent())) {
             Files.createDirectories(path.getParent());
         }
-        final URI uri = URI.create("jar:file:" + path.toUri().getPath());
+        final URI uri = URI.create("jar:" + path.toUri().toASCIIString().replace("!", "%21"));
 
         final Map<String, String> env = new HashMap<>();
         if (create) {
