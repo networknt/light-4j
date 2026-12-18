@@ -279,8 +279,8 @@ public class NioUtils {
      */
     public static ByteBuffer toByteBuffer(File file) {
         ByteBuffer buffer = ByteBuffer.allocateDirect((int) file.length());
-        try {
-            buffer.put(toByteArray(new FileInputStream(file)));
+        try (InputStream is = new FileInputStream(file)) {
+            buffer.put(toByteArray(is));
         } catch (IOException e) {
             logger.error("Failed to write file to byte array: " + e.getMessage());
         }
