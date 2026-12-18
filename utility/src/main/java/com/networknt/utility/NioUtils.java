@@ -293,9 +293,12 @@ public class NioUtils {
         try{
             //create a temp file
             File temp = File.createTempFile("A0393939", ".tmp");
-            //Get tempropary file path
-            String absolutePath = temp.getAbsolutePath();
-            tempDir = absolutePath.substring(0,absolutePath.lastIndexOf(File.separator));
+            try {
+                String absolutePath = temp.getAbsolutePath();
+                tempDir = absolutePath.substring(0,absolutePath.lastIndexOf(File.separator));
+            } finally {
+                Files.deleteIfExists(temp.toPath());
+            }
         }catch(IOException e){}
         return tempDir;
     }
