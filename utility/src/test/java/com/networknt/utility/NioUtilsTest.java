@@ -63,10 +63,11 @@ public class NioUtilsTest {
     }
 
     public static class TempDirProbe {
-        public static void main(String[] args) {
+        public static void main(String[] args) throws IOException {
             Path expected = Path.of(System.getProperty("java.io.tmpdir"));
             for (int i = 0; i < 3; i++) {
                 Path actual = Path.of(NioUtils.getTempDir());
+                try (var files = Files.list(expected)) { Assertions.assertEquals(0, files.count(), "Residue before exit"); }
                 if (!expected.equals(actual)) {
                     throw new AssertionError("Unexpected temporary directory: " + actual);
                 }
