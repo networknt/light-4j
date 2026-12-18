@@ -135,4 +135,17 @@ public class PathTemplateTestCase {
         }
     }
 
+
+    @Test
+    public void testEquivalentTemplateKeys() {
+        Map<PathTemplate, String> routes = new HashMap<>();
+        PathTemplate key = PathTemplate.create("/users/{id}/profile");
+        PathTemplate renamed = PathTemplate.create("/users/{name}/profile");
+        routes.put(key, "profile");
+
+        Assertions.assertEquals(key, renamed);
+        Assertions.assertEquals(key.hashCode(), renamed.hashCode());
+        Assertions.assertEquals("profile", routes.get(renamed));
+        Assertions.assertNull(routes.get(PathTemplate.create("/users/{id}/settings")));
+    }
 }
