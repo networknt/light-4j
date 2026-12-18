@@ -37,7 +37,22 @@ class NioUtilsDeleteOldFilesTest {
     @Test
     void testRegularFile(@TempDir Path tempDir) throws IOException {
         Path file = Files.writeString(tempDir.resolve("file.txt"), "content");
-        Assertions.assertDoesNotThrow(() -> NioUtils.deleteOldFiles(file.toString(), 1));
+        Logger logger = (Logger) NioUtils.logger;
+        Level originalLevel = logger.getLevel();
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        logger.setLevel(Level.WARN);
+        try {
+            Assertions.assertDoesNotThrow(() -> NioUtils.deleteOldFiles(file.toString(), 1));
+            Assertions.assertTrue(appender.list.stream().anyMatch(event ->
+                    event.getLevel() == Level.WARN &&
+                            event.getFormattedMessage().equals("Not a directory: " + file)));
+        } finally {
+            logger.detachAppender(appender);
+            logger.setLevel(originalLevel);
+            appender.stop();
+        }
         Assertions.assertEquals("content", Files.readString(file));
     }
 
