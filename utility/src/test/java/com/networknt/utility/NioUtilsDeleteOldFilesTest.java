@@ -16,6 +16,10 @@
 
 package com.networknt.utility;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -28,35 +32,47 @@ import java.nio.file.attribute.FileTime;
 import java.nio.file.attribute.PosixFilePermission;
 import java.util.Set;
 
-public class NioUtilsDeleteOldFilesTest {
+class NioUtilsDeleteOldFilesTest {
 
     @Test
-    public void testRegularFile(@TempDir Path tempDir) throws IOException {
+    void testRegularFile(@TempDir Path tempDir) throws IOException {
         Path file = Files.writeString(tempDir.resolve("file.txt"), "content");
         Assertions.assertDoesNotThrow(() -> NioUtils.deleteOldFiles(file.toString(), 1));
         Assertions.assertEquals("content", Files.readString(file));
     }
 
     @Test
-    public void testUnreadableDirectory(@TempDir Path tempDir) throws IOException {
+    void testUnreadableDirectory(@TempDir Path tempDir) throws IOException {
         Assumptions.assumeTrue(Files.getFileStore(tempDir).supportsFileAttributeView("posix"));
         Path directory = Files.createDirectory(tempDir.resolve("unreadable"));
         Path file = Files.writeString(directory.resolve("file.txt"), "content");
         Files.setLastModifiedTime(file, FileTime.fromMillis(0));
         Set<PosixFilePermission> original = Files.getPosixFilePermissions(directory);
+        Logger logger = (Logger) NioUtils.logger;
+        Level originalLevel = logger.getLevel();
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        logger.setLevel(Level.WARN);
         try {
             Files.setPosixFilePermissions(directory, Set.of(
                     PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE));
             Assumptions.assumeTrue(directory.toFile().isDirectory() && directory.toFile().listFiles() == null);
             Assertions.assertDoesNotThrow(() -> NioUtils.deleteOldFiles(directory.toString(), 1));
+            Assertions.assertTrue(appender.list.stream().anyMatch(event ->
+                    event.getLevel() == Level.WARN &&
+                            event.getFormattedMessage().equals("Unable to list directory " + directory)));
         } finally {
+            logger.detachAppender(appender);
+            logger.setLevel(originalLevel);
+            appender.stop();
             Files.setPosixFilePermissions(directory, original);
         }
         Assertions.assertEquals("content", Files.readString(file));
     }
 
     @Test
-    public void testValidAndMissingDirectories(@TempDir Path tempDir) throws IOException {
+    void testValidAndMissingDirectories(@TempDir Path tempDir) throws IOException {
         Path oldFile = Files.writeString(tempDir.resolve("old.txt"), "old");
         Path recentFile = Files.writeString(tempDir.resolve("recent.txt"), "recent");
         Files.setLastModifiedTime(oldFile, FileTime.fromMillis(0));
