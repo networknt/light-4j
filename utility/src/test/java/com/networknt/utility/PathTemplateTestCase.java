@@ -30,6 +30,15 @@ import java.util.TreeSet;
  */
 public class PathTemplateTestCase {
     @Test
+    public void testGetWithoutLeadingSlash() {
+        PathTemplateMatcher<String> matcher = new PathTemplateMatcher<>();
+        matcher.add("users/{id}", "user");
+        Assertions.assertEquals("user", matcher.get("/users/{id}"));
+        Assertions.assertEquals("user", matcher.get("users/{id}"));
+        Assertions.assertNull(matcher.get("users/{name}"));
+    }
+
+    @Test
     public void testMatches() {
         // test normal use
         testMatch("/docs/mydoc", "/docs/mydoc");

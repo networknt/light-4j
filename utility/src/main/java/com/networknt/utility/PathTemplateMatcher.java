@@ -248,7 +248,7 @@ public class PathTemplateMatcher<T> {
             return null;
         }
         for (PathTemplateHolder next : values) {
-            if (next.template.getTemplateString().equals(template)) {
+            if (next.template.getTemplateString().equals(pathTemplate.getTemplateString())) {
                 return next.value;
             }
         }
