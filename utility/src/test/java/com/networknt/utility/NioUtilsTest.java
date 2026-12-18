@@ -33,6 +33,7 @@ import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.attribute.FileTime;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
 import java.util.zip.ZipFile;
 
 /**
@@ -41,9 +42,36 @@ import java.util.zip.ZipFile;
 public class NioUtilsTest {
 
     @Test
-    public void testTempDir() {
-        String tempDir = NioUtils.getTempDir();
-        System.out.println("tempDir = " + tempDir);
+    public void testTempDir(@TempDir Path tempDir) throws IOException, InterruptedException {
+        Process process = new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-Djava.io.tmpdir=" + tempDir,
+                "-cp", System.getProperty("java.class.path"),
+                TempDirProbe.class.getName())
+                .redirectErrorStream(true)
+                .start();
+        try {
+            Assertions.assertTrue(process.waitFor(30, TimeUnit.SECONDS), "Temp directory probe timed out");
+            Assertions.assertEquals(0, process.exitValue(),
+                    new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8));
+            try (var files = Files.list(tempDir)) {
+                Assertions.assertEquals(0, files.count(), "Temporary probe files remain");
+            }
+        } finally {
+            if (process.isAlive()) process.destroyForcibly();
+        }
+    }
+
+    public static class TempDirProbe {
+        public static void main(String[] args) {
+            Path expected = Path.of(System.getProperty("java.io.tmpdir"));
+            for (int i = 0; i < 3; i++) {
+                Path actual = Path.of(NioUtils.getTempDir());
+                if (!expected.equals(actual)) {
+                    throw new AssertionError("Unexpected temporary directory: " + actual);
+                }
+            }
+        }
     }
 
     @Test
