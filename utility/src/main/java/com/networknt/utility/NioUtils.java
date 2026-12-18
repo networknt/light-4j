@@ -235,6 +235,7 @@ public class NioUtils {
         if (folder.isDirectory()) {
             File[] listFiles = folder.listFiles();
             if (listFiles == null) {
+                logger.warn("Unable to list directory {}", dirPath);
                 return;
             }
             long eligibleForDeletion = System.currentTimeMillis() - (olderThanMinute * 60 * 1000L);
