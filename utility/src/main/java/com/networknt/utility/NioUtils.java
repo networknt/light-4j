@@ -232,8 +232,12 @@ public class NioUtils {
     public static void deleteOldFiles(String dirPath, int olderThanMinute)  {
 
         File folder = new File(dirPath);
-        if (folder.exists()) {
+        if (folder.isDirectory()) {
             File[] listFiles = folder.listFiles();
+            if (listFiles == null) {
+                logger.warn("Unable to list directory {}", dirPath);
+                return;
+            }
             long eligibleForDeletion = System.currentTimeMillis() - (olderThanMinute * 60 * 1000L);
             for (File listFile: listFiles) {
                 if (listFile.lastModified() < eligibleForDeletion) {
