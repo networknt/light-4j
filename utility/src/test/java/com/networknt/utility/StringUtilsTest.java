@@ -18,20 +18,31 @@ package com.networknt.utility;
 
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 
 public class StringUtilsTest {
     @Test
-    @Disabled
     public void testExpandEnvVars() {
-        String s = "IP=${DOCKER_HOST_IP}";
-        Assertions.assertEquals("IP=192.168.1.120", StringUtils.expandEnvVars(s));
+        Map<String, String> env = Map.of("HOST", "192.168.1.120");
+        Assertions.assertEquals("IP=192.168.1.120:", StringUtils.expandEnvVars("IP=${HOST}:${PORT}", env));
+    }
+
+    @Test
+    public void testExpandEnvVarsLiteralDollar() {
+        Assertions.assertEquals("cost$0", StringUtils.expandEnvVars("${VALUE}", Map.of("VALUE", "cost$0")));
+    }
+
+    @Test
+    public void testExpandEnvVarsLiteralPath() {
+        String path = "C:\\data\\$1";
+        Assertions.assertEquals(path + ";" + path,
+                StringUtils.expandEnvVars("${DIR};${DIR}", Map.of("DIR", path)));
     }
 
     @Test

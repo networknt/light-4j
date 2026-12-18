@@ -82,7 +82,10 @@ public class StringUtils {
      * @return String expanded string
      */
     public static String expandEnvVars(String text) {
-        Map<String, String> envMap = System.getenv();
+        return expandEnvVars(text, System.getenv());
+    }
+
+    static String expandEnvVars(String text, Map<String, String> envMap) {
         String pattern = "\\$\\{([A-Za-z0-9-_]+)\\}";
         Pattern expr = Pattern.compile(pattern);
         Matcher matcher = expr.matcher(text);
@@ -90,11 +93,8 @@ public class StringUtils {
             String envValue = envMap.get(matcher.group(1).toUpperCase());
             if (envValue == null) {
                 envValue = "";
-            } else {
-                envValue = envValue.replace("\\", "\\\\");
             }
-            Pattern subexpr = Pattern.compile(Pattern.quote(matcher.group(0)));
-            text = subexpr.matcher(text).replaceAll(envValue);
+            text = text.replace(matcher.group(0), envValue);
         }
         return text;
     }
