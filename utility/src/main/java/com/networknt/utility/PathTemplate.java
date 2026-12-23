@@ -280,11 +280,12 @@ public class PathTemplate implements Comparable<PathTemplate> {
 
     @Override
     public int hashCode() {
-        int result = getTemplateString() != null ? getTemplateString().hashCode() : 0;
-        result = 31 * result + (template ? 1 : 0);
-        result = 31 * result + (getBase() != null ? getBase().hashCode() : 0);
-        result = 31 * result + (parts != null ? parts.hashCode() : 0);
-        result = 31 * result + (getParameterNames() != null ? getParameterNames().hashCode() : 0);
+        int result = 31 * base.hashCode() + Boolean.hashCode(template);
+        if (template) {
+            for (Part part : parts) {
+                result = 31 * result + (part.template ? 0 : part.part.hashCode());
+            }
+        }
         return result;
     }
 
