@@ -153,18 +153,12 @@ public abstract class StreamUtils {
         long bytesToCopy = end - start + 1;
         byte[] buffer = new byte[(int) Math.min(StreamUtils.BUFFER_SIZE, bytesToCopy)];
         while (bytesToCopy > 0) {
-            int bytesRead = in.read(buffer);
+            int bytesRead = in.read(buffer, 0, (int) Math.min(buffer.length, bytesToCopy));
             if (bytesRead == -1) {
                 break;
             }
-            else if (bytesRead <= bytesToCopy) {
-                out.write(buffer, 0, bytesRead);
-                bytesToCopy -= bytesRead;
-            }
-            else {
-                out.write(buffer, 0, (int) bytesToCopy);
-                bytesToCopy = 0;
-            }
+            out.write(buffer, 0, bytesRead);
+            bytesToCopy -= bytesRead;
         }
         return (end - start + 1 - bytesToCopy);
     }
