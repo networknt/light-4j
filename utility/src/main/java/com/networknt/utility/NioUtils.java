@@ -227,10 +227,14 @@ public class NioUtils {
      * Delele old files
      *
      * @param dirPath path of the filesystem
-     * @param olderThanMinute the minutes that defines older files
+     * @param olderThanMinute the minutes that defines older files; negative values are ignored
      */
     public static void deleteOldFiles(String dirPath, int olderThanMinute)  {
 
+        if (olderThanMinute < 0) {
+            logger.warn("Ignoring negative file retention period: {} minutes", olderThanMinute);
+            return;
+        }
         File folder = new File(dirPath);
         if (folder.isDirectory()) {
             File[] listFiles = folder.listFiles();
@@ -238,7 +242,7 @@ public class NioUtils {
                 logger.warn("Unable to list directory {}", dirPath);
                 return;
             }
-            long eligibleForDeletion = System.currentTimeMillis() - (olderThanMinute * 60 * 1000L);
+            long eligibleForDeletion = System.currentTimeMillis() - (olderThanMinute * 60_000L);
             for (File listFile: listFiles) {
                 if (listFile.lastModified() < eligibleForDeletion) {
                     if (!listFile.delete()) {
@@ -246,6 +250,8 @@ public class NioUtils {
                     }
                 }
             }
+        } else if (folder.exists()) {
+            logger.warn("Not a directory: {}", dirPath);
         }
     }
 
