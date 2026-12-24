@@ -210,13 +210,17 @@ public class Handler {
                     ? methodToMatcherMap.get(method)
                     : new PathTemplateMatcher<>();
 
-            if (pathTemplateMatcher.get(pathChain.getPath()) != null) {
+            String path = pathChain.getPath();
+            // Preserve startup rejection of duplicates without a leading slash. Before get()
+            // normalized paths, these reached add() and threw for an equivalent template.
+            // Already-tolerated duplicates still keep the first chain, now with a warning.
+            if (pathTemplateMatcher.get(path) != null && path.startsWith("/")) {
                 LOG.warn("Duplicate handler.yml path {} {}: keeping the first registered chain and ignoring exec {}.",
-                        method, pathChain.getPath(), pathChain.getExec());
+                        method, path, pathChain.getExec());
                 return;
             }
 
-            pathTemplateMatcher.add(pathChain.getPath(), Integer.toString(randInt));
+            pathTemplateMatcher.add(path, Integer.toString(randInt));
             methodToMatcherMap.put(method, pathTemplateMatcher);
             handlerListById.put(Integer.toString(randInt), handlers);
         }

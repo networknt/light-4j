@@ -6,9 +6,6 @@ paths:
   - path: '/duplicate/{id}'
     method: GET
     exec: [first]
-  - path: 'duplicate/{id}'
-    method: GET
-    exec: [second]
   - path: '/duplicate/{id}'
     method: GET
     exec: [second]

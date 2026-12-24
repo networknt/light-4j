@@ -32,6 +32,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.slf4j.LoggerFactory;
 
 import java.net.InetSocketAddress;
@@ -110,14 +112,52 @@ class DuplicatePathChainTest {
                     .toList();
             assertAll(
                     () -> assertEquals(7, Handler.handlerListById.size()),
-                    () -> assertEquals(4, warnings.size()),
-                    () -> assertEquals(2, warnings.stream().filter(message -> message.contains("GET duplicate/{id}:")).count()),
-                    () -> assertTrue(warnings.stream().anyMatch(message -> message.contains("GET /duplicate/{id}:"))),
+                    () -> assertEquals(3, warnings.size()),
+                    () -> assertEquals(2, warnings.stream().filter(message -> message.contains("GET /duplicate/{id}:")).count()),
                     () -> assertTrue(warnings.stream().anyMatch(message -> message.contains("GET /reverse/{id}:"))));
         } finally {
             logger.detachAppender(appender);
             appender.stop();
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "/compat/{id}, /compat/{id}, false",
+            "compat/{id}, /compat/{id}, false",
+            "/compat/{id}, compat/{id}, true",
+            "compat/{id}, compat/{id}, true"
+    })
+    void duplicateStartupBehaviorRemainsCompatible(String firstPath, String secondPath, boolean rejects) {
+        PathChain first = new PathChain();
+        first.setPath(firstPath);
+        first.setMethod("GET");
+        first.setExec(List.of("first"));
+        PathChain duplicate = new PathChain();
+        duplicate.setPath(secondPath);
+        duplicate.setMethod("GET");
+        duplicate.setExec(List.of("second"));
+        Handler.config.setPaths(List.of(first, duplicate));
+        if (rejects) {
+            RuntimeException error = assertThrows(RuntimeException.class, Handler::init);
+            assertTrue(error.getMessage().contains("Cannot add path template"));
+        } else {
+            assertDoesNotThrow(Handler::init);
+        }
+        // The rejected or skipped chain must not acquire an ID.
+        assertEquals(3, Handler.handlerListById.size());
+    }
+
+    @Test
+    void sourcedDuplicateWithoutSlashStillRejectsStartup() {
+        PathChain first = Handler.config.getPaths().getFirst();
+        PathChain source = new PathChain();
+        source.setSource(NoSlashDuplicateSource.class.getName());
+        source.setExec(List.of("second"));
+        Handler.config.setPaths(List.of(first, source));
+        RuntimeException error = assertThrows(RuntimeException.class, Handler::init);
+        assertTrue(error.getMessage().contains("Cannot add path template"));
+        assertEquals(3, Handler.handlerListById.size());
     }
 
     @Test
@@ -165,9 +205,15 @@ class DuplicatePathChainTest {
         }
     }
 
+    public static class NoSlashDuplicateSource implements EndpointSource {
+        @Override public Iterable<Endpoint> listEndpoints() {
+            return List.of(new Endpoint("duplicate/{id}", "GET"));
+        }
+    }
+
     public static class DuplicateSource implements EndpointSource {
         @Override public Iterable<Endpoint> listEndpoints() {
-            return List.of(new Endpoint("duplicate/{id}", "GET"),
+            return List.of(new Endpoint("/duplicate/{id}", "GET"),
                     new Endpoint("/from-source", "GET"));
         }
     }
