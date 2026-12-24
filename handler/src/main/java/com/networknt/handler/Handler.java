@@ -210,9 +210,13 @@ public class Handler {
                     ? methodToMatcherMap.get(method)
                     : new PathTemplateMatcher<>();
 
-            if (pathTemplateMatcher.get(pathChain.getPath()) == null)
-                pathTemplateMatcher.add(pathChain.getPath(), Integer.toString(randInt));
+            if (pathTemplateMatcher.get(pathChain.getPath()) != null) {
+                LOG.warn("Duplicate handler.yml path {} {}: keeping the first registered chain and ignoring exec {}.",
+                        method, pathChain.getPath(), pathChain.getExec());
+                return;
+            }
 
+            pathTemplateMatcher.add(pathChain.getPath(), Integer.toString(randInt));
             methodToMatcherMap.put(method, pathTemplateMatcher);
             handlerListById.put(Integer.toString(randInt), handlers);
         }
