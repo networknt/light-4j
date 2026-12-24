@@ -63,7 +63,7 @@ public class NioUtilsTest {
     }
 
     public static class TempDirProbe {
-        public static void main(String[] args) throws IOException {
+        public static void main() throws IOException {
             Path expected = Path.of(System.getProperty("java.io.tmpdir"));
             for (int i = 0; i < 3; i++) {
                 Path actual = Path.of(NioUtils.getTempDir());
