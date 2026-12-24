@@ -19,13 +19,17 @@ package com.networknt.utility;
 import tools.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
+@Isolated
 public class StringUtilsTest {
     @Test
     public void testExpandEnvVars() {
@@ -36,6 +40,45 @@ public class StringUtilsTest {
     @Test
     public void testExpandEnvVarsLiteralDollar() {
         Assertions.assertEquals("cost$0", StringUtils.expandEnvVars("${VALUE}", Map.of("VALUE", "cost$0")));
+    }
+
+    @Test
+    public void testExpandEnvVarsDoesNotExpandInsertedValues() {
+        Map<String, String> env = Map.of("A", "x${B}", "B", "secret");
+        Assertions.assertEquals("x${B}:secret", StringUtils.expandEnvVars("${A}:${B}", env));
+        Assertions.assertEquals("secret:x${B}", StringUtils.expandEnvVars("${B}:${A}", env));
+        Assertions.assertEquals("x${B}:", StringUtils.expandEnvVars("${A}:${B}", Map.of("A", "x${B}")));
+    }
+
+    @Test
+    public void testExpandEnvVarsDoesNotExpandAcrossReplacementBoundary() {
+        Assertions.assertEquals("${B}:secret",
+                StringUtils.expandEnvVars("${A}{B}:${B}", Map.of("A", "$", "B", "secret")));
+    }
+
+    @Test
+    public void testExpandEnvVarsAbsentEmptyAndNullValues() {
+        Map<String, String> env = new HashMap<>();
+        env.put("EMPTY", "");
+        env.put("NULL", null);
+        Assertions.assertEquals(":::unchanged ${not.valid}",
+                StringUtils.expandEnvVars("${ABSENT}:${EMPTY}:${NULL}:unchanged ${not.valid}", env));
+    }
+
+    @Test
+    public void testExpandEnvVarsLocaleIndependent() {
+        Locale original = Locale.getDefault();
+        Locale display = Locale.getDefault(Locale.Category.DISPLAY);
+        Locale format = Locale.getDefault(Locale.Category.FORMAT);
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            Assertions.assertEquals("found",
+                    StringUtils.expandEnvVars("${id}", Map.of("ID", "found")));
+        } finally {
+            Locale.setDefault(original);
+            Locale.setDefault(Locale.Category.DISPLAY, display);
+            Locale.setDefault(Locale.Category.FORMAT, format);
+        }
     }
 
     @Test

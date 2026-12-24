@@ -77,7 +77,9 @@ public class StringUtils {
     }
 
     /**
-     * Expands environment variables in a string.
+     * Expands environment variables in a string. Each placeholder in the original
+     * text is replaced once, treating the replacement as literal text. Missing
+     * variables are replaced with an empty string.
      * @param text string containing environment variables in ${VAR} format
      * @return String expanded string
      */
@@ -87,16 +89,8 @@ public class StringUtils {
 
     static String expandEnvVars(String text, Map<String, String> envMap) {
         String pattern = "\\$\\{([A-Za-z0-9-_]+)\\}";
-        Pattern expr = Pattern.compile(pattern);
-        Matcher matcher = expr.matcher(text);
-        while (matcher.find()) {
-            String envValue = envMap.get(matcher.group(1).toUpperCase());
-            if (envValue == null) {
-                envValue = "";
-            }
-            text = text.replace(matcher.group(0), envValue);
-        }
-        return text;
+        return Pattern.compile(pattern).matcher(text).replaceAll(match ->
+                Matcher.quoteReplacement(Objects.toString(envMap.get(match.group(1).toUpperCase(Locale.ROOT)), "")));
     }
 
     /**
