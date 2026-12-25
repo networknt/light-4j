@@ -23,6 +23,7 @@ import org.slf4j.LoggerFactory;
 
 import javax.sql.DataSource;
 import java.lang.reflect.Method;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -110,7 +111,7 @@ public class GenericDataSource {
     }
 
     private String convertFirstLetterUpper(String field) {
-        return field.substring(0,1).toUpperCase() + field.substring(1);
+        return field.substring(0,1).toUpperCase(Locale.ROOT) + field.substring(1);
     }
 
     /**
