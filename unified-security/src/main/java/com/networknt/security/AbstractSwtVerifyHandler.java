@@ -172,7 +172,7 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                             Field field = tokenInfo.getClass().getDeclaredField(key);
                             field.setAccessible(true);
                             value = field.get(tokenInfo);
-                        } catch (NoSuchFieldException ignored) {
+                        } catch (NoSuchFieldException _) {
                             logger.debug("SWT has no field {} mapped to header {}", key, header);
                             continue;
                         }
