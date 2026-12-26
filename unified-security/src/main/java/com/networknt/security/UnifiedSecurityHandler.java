@@ -48,27 +48,16 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
     private static final Pattern ENCODED_DOT = Pattern.compile("%2e", Pattern.CASE_INSENSITIVE);
     // make this static variable public so that it can be accessed from the server-info module
     private volatile HttpHandler next;
-    private volatile JwtVerifier jwtVerifier;
-    private volatile SecurityConfig config;
 
     public UnifiedSecurityHandler() {
         logger.info("UnifiedSecurityHandler starts");
-        jwtVerifier = new JwtVerifier(SecurityConfig.load());
+        AbstractJwtVerifyHandler.currentVerifier();
     }
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
         if (logger.isDebugEnabled())
             logger.debug("UnifiedSecurityHandler.handleRequest starts.");
-        SecurityConfig newConfig = SecurityConfig.load();
-        if (newConfig != config) {
-            synchronized (UnifiedSecurityHandler.class) {
-                if (newConfig != config) {
-                    config = newConfig;
-                    jwtVerifier = new JwtVerifier(config);
-                }
-            }
-        }
         Status status = verifyUnifiedSecurity(exchange);
         // Basic and API key handlers may already have sent their own rejection.
         if (exchange.isResponseStarted() || exchange.isComplete()) return;
@@ -172,6 +161,8 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         if (BEARER_PREFIX.equalsIgnoreCase(scheme)) {
             if (StringUtils.isJwtToken(token)) {
                 if (policy.isJwt() || policy.isSjwt()) {
+                    // Concrete handlers can override isEnabled() and read the inherited config directly.
+                    JwtVerifier jwtVerifier = AbstractJwtVerifyHandler.currentVerifier();
                     boolean simple = policy.isSjwt() && (!policy.isJwt()
                             || !jwtVerifier.isScopeInJwt(token, policy.getPrefix()));
                     return invoke(simple ? SJWT : JWT, AbstractJwtVerifyHandler.class, handler ->
@@ -179,6 +170,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
                                     simple ? policy.getSjwkServiceIds() : policy.getJwkServiceIds()));
                 }
             } else if (policy.isSwt()) {
+                AbstractSwtVerifyHandler.currentVerifier();
                 return invoke(SWT, AbstractSwtVerifyHandler.class, handler ->
                         handler.handleSwt(exchange, path, policy.getSwtServiceIds()));
             }
