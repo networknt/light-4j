@@ -98,11 +98,10 @@ public class JwtVerifier extends TokenVerifier {
     static Map<String, String> audienceMap; // this is the audience map from the client.yml with multiple oauth providers.
     static List<String> fingerPrints;
 
-    public JwtVerifier(SecurityConfig cfg) {
-        this(cfg, false);
-    }
+    final SecurityConfig settings;
 
-    JwtVerifier(SecurityConfig cfg, boolean requireBootstrapSuccess) {
+    public JwtVerifier(SecurityConfig cfg) {
+        settings = cfg;
         config = cfg;
         this.secondsOfAllowedClockSkew = config.getClockSkewInSeconds();
         this.bootstrapFromKeyService = config.isBootstrapFromKeyService();
@@ -118,10 +117,7 @@ public class JwtVerifier extends TokenVerifier {
         if(logger.isTraceEnabled())
             logger.trace("keyResolver = {} bootstrapFromKeyService = {}", keyResolver, bootstrapFromKeyService);
         if (JWT_KEY_RESOLVER_JWKS.equals(keyResolver) && bootstrapFromKeyService) {
-            boolean loaded = getJsonWebKeyMap(cacheManager);
-            if (requireBootstrapSuccess && !loaded) {
-                throw new IllegalStateException("JWT key bootstrap failed");
-            }
+            getJsonWebKeyMap(cacheManager);
         }
     }
 
@@ -597,33 +593,32 @@ public class JwtVerifier extends TokenVerifier {
     }
 
     /** Bootstrap all configured JWK servers, keeping each service's cache keys separate. */
-    private static boolean getJsonWebKeyMap(CacheManager cacheManager) {
+    private static void getJsonWebKeyMap(CacheManager cacheManager) {
         ClientConfig client = ClientConfig.get();
         OAuthTokenKeyConfig keys = client.getOAuth().getToken().getKey();
         if (!client.getOAuth().isMultipleAuthServers()) {
             audience = keys.getAudience();
-            return loadKeySet(null, null, cacheManager);
+            loadKeySet(null, null, cacheManager);
+            return;
         }
 
         Map<String, AuthServerConfig> servers = keys.getServiceIdAuthServers();
         if (servers == null || servers.isEmpty()) {
             logger.error("serviceIdAuthServers property is missing or empty in the token key configuration");
-            return false;
+            return;
         }
         audienceMap = new HashMap<>();
-        boolean loaded = true;
         for (Map.Entry<String, AuthServerConfig> entry : servers.entrySet()) {
             AuthServerConfig server = entry.getValue();
             // Servers with credentials are used for SWT introspection.
             if (server.getClientId() != null && server.getClientSecret() != null) continue;
             String serviceId = entry.getKey();
             if (server.getAudience() != null) audienceMap.put(serviceId, server.getAudience());
-            if (!loadKeySet(serviceId, server, cacheManager)) loaded = false;
+            loadKeySet(serviceId, server, cacheManager);
         }
-        return loaded;
     }
 
-    private static boolean loadKeySet(String serviceId, AuthServerConfig server, CacheManager cacheManager) {
+    private static void loadKeySet(String serviceId, AuthServerConfig server, CacheManager cacheManager) {
         TokenKeyRequest request = new TokenKeyRequest(null, true, server);
         try {
             JsonWebKeySet keySet = new JsonWebKeySet(OauthHelper.getKey(request));
@@ -633,7 +628,7 @@ public class JwtVerifier extends TokenVerifier {
                 // Preserve the single-server constructor's existing fail-fast behavior.
                 if (server == null) throw new IllegalStateException("Empty JWK set from OAuth server");
                 logger.error("Empty JWK set for service {}", serviceId);
-                return false;
+                return;
             }
             if (cacheManager != null) {
                 for (JsonWebKey key : keys) {
@@ -641,11 +636,9 @@ public class JwtVerifier extends TokenVerifier {
                     cacheManager.put(JWK, id, key);
                 }
             }
-            return true;
         } catch (JoseException | ClientException e) {
             logger.error("Failed to load JWK set for service {} ({}): {}", serviceId, new Status(GET_KEY_ERROR),
                     e.getClass().getSimpleName());
-            return false;
         }
     }
 

@@ -51,7 +51,9 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
 
     public UnifiedSecurityHandler() {
         logger.info("UnifiedSecurityHandler starts");
-        AbstractJwtVerifyHandler.currentVerifier();
+        if (AbstractJwtVerifyHandler.currentVerifier() == null) {
+            throw new IllegalStateException("JWT verifier unavailable during unified security initialization");
+        }
     }
 
     @Override
