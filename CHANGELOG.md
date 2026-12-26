@@ -11,11 +11,15 @@
 - With multiple OAuth servers, JWT claims are cached only when the policy specifies both a path prefix and a non-empty service ID list. Requests that select a server by path verify against that server on each request.
 - JWT verification shares on-demand JWK lookups per configured server and verifier for five seconds. After any failed refresh, the next lookup can retry after one second. The previous set remains usable for at most ten seconds from its successful fetch. Outages can delay discovery of rotated keys. Single-server configurations use the key ID alone for cache lookups even when a service list is supplied. Each key is cached only for its supplying service. Unknown JWK service IDs now raise a configuration error. See [http-client #75](https://github.com/networknt/http-client/issues/75).
 
+- SWT introspection now uses the request path for an empty service ID list and reports unknown service IDs instead of sending tokens to the default server. See [#2917](https://github.com/networknt/light-4j/issues/2917).
+
 - SWT introspection now applies client credentials from headers only to the current request. Concurrent and subsequent requests keep their own credentials. See [#2914](https://github.com/networknt/light-4j/issues/2914).
 
 - Unified security now applies reloaded JWT, simple JWT and SWT settings on the next request, including changes that enable or disable verification. Paths that skip authentication use the latest skip rules immediately. Key server outages still allow on-demand key retrieval. Protected JWT requests receive HTTP 503 during a rebuild or if verifier construction fails. After a failure the next request retries after 30 seconds, or sooner if the security configuration changes. See [#2902](https://github.com/networknt/light-4j/issues/2902).
 
 ### Upgrading unified security
+
+- Check every entry in `swtServiceIds` against `client.yml` before upgrading. With multiple auth servers enabled, an unknown ID anywhere in the list prevents all introspection for that request, even if an earlier server would accept the token. Blank entries are ignored. If no IDs remain, the request uses `pathPrefixServices`. See [#2917](https://github.com/networknt/light-4j/issues/2917).
 
 - Anonymous prefixes now match whole path segments. `/health` allows `/health` and `/health/live`, but `/healthcare` needs its own rule. Blank settings and empty entries such as the first item in `,/health` no longer make every path anonymous. A trailing slash still matches descendants, and `/` still permits every path.
 - Each path that requires an API key through unified security needs a matching entry in `apikey.yml`. The standalone API key handler still skips unconfigured paths.

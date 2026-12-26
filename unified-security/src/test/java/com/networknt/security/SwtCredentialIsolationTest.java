@@ -3,6 +3,7 @@ package com.networknt.security;
 import com.networknt.client.AuthServerConfig;
 import com.networknt.client.ClientConfig;
 import com.networknt.config.Config;
+import com.networknt.config.ConfigException;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -20,6 +21,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -36,6 +38,7 @@ class SwtCredentialIsolationTest {
     private final ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
     private final Map<String, String> received = new ConcurrentHashMap<>();
     private final CountDownLatch concurrent = new CountDownLatch(2);
+    private final List<String> calls = new CopyOnWriteArrayList<>();
     private HttpServer server;
     private AuthServerConfig shared;
 
@@ -44,6 +47,7 @@ class SwtCredentialIsolationTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.setExecutor(pool);
         server.createContext("/introspect", this::introspect);
+        server.createContext("/inactive", this::introspect);
         server.start();
     }
 
@@ -51,9 +55,15 @@ class SwtCredentialIsolationTest {
         var endpoint = Map.of("server_url", "http://127.0.0.1:" + server.getAddress().getPort(),
                 "uri", "/introspect", "client_id", "configured", "client_secret", "default-secret");
         var settings = new HashMap<>(original);
-        settings.put("pathPrefixServices", Map.of("/orders", "orders-auth"));
+        settings.put("pathPrefixServices", Map.of("/orders", "orders-auth", "/missing", "missing-auth"));
         settings.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
-        var keys = multiple ? Map.of("serviceIdAuthServers", Map.of("orders-auth", endpoint)) : endpoint;
+        var keys = new HashMap<String, Object>(endpoint);
+        if (multiple) {
+            var inactive = new HashMap<>(endpoint);
+            inactive.put("uri", "/inactive");
+            keys.put("client_id", "unmapped");
+            keys.put("serviceIdAuthServers", Map.of("orders-auth", endpoint, "inactive-auth", inactive));
+        }
         settings.put("oauth", Map.of("multipleAuthServers", multiple, "token", Map.of("key", keys)));
         cache.clearConfigCache(ClientConfig.CONFIG_NAME);
         cache.putInConfigCache(ClientConfig.CONFIG_NAME, settings);
@@ -71,13 +81,16 @@ class SwtCredentialIsolationTest {
 
     private void introspect(HttpExchange exchange) throws IOException {
         try (exchange) {
+            String path = exchange.getRequestURI().getPath();
+            calls.add(path);
             String form = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
             received.put(form, exchange.getRequestHeaders().getFirst("Authorization"));
             if (form.startsWith("token=parallel")) {
                 concurrent.countDown();
                 if (!concurrent.await(5, TimeUnit.SECONDS)) return;
             }
-            byte[] response = "{\"active\":true}".getBytes(StandardCharsets.UTF_8);
+            boolean active = path.equals("/introspect");
+            byte[] response = ("{\"active\":" + active + "}").getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, response.length);
             exchange.getResponseBody().write(response);
@@ -99,6 +112,74 @@ class SwtCredentialIsolationTest {
         assertSame(shared, verifier.getJwkConfig(ClientConfig.get(), "orders-auth"));
         assertArrayEquals("configured".toCharArray(), shared.getClientId());
         assertArrayEquals("default-secret".toCharArray(), shared.getClientSecret());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void unknownServiceNeverSendsTokenToDefaultServer(boolean byServiceId) {
+        configureClient(true);
+        List<String> services = byServiceId ? List.of("missing-auth") : null;
+        String path = byServiceId ? "/orders/1" : "/missing/1";
+        ConfigException failure = assertThrows(ConfigException.class,
+                () -> verifier.verifySwt("unknown", path, services, null, null));
+        assertTrue(failure.getMessage().contains("missing-auth"));
+        assertTrue(received.isEmpty());
+    }
+
+    private static List<String> parseIds(Object ids) {
+        return UnifiedSecurityConfig.populatePathPrefixAuths(List.of(
+                Map.of("prefix", "/orders", "swt", true, "swtServiceIds", ids))).getFirst().getSwtServiceIds();
+    }
+
+    @Test
+    void parsesJsonServiceIdsAfterWhitespace() {
+        assertEquals(List.of("orders-auth"), parseIds(" \n [\"orders-auth\"]"));
+    }
+
+    @Test
+    void rejectsInvalidServiceIdSettings() {
+        for (Object setting : List.of(42, List.of("orders-auth", 42))) {
+            var error = assertThrows(ConfigException.class, () -> parseIds(setting));
+            assertEquals("swtServiceIds must be a list of strings.", error.getMessage());
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"", "   ", " , , ", "[\" \",\"\"]"})
+    void blankIdsUsePathMapping(String ids) {
+        configureClient(true);
+        verify("blank", parseIds(ids), null, null);
+        assertCredentials("blank", "configured:default-secret");
+    }
+
+    @Test
+    void skipsBlankEntriesAndTriesServicesInOrder() {
+        configureClient(true);
+        var ids = parseIds(" , inactive-auth, ,orders-auth, ");
+        assertEquals(List.of("inactive-auth", "orders-auth"), ids);
+        assertEquals(ids, parseIds(List.of("inactive-auth", " ", "orders-auth", "")));
+        verify("fallback", ids, null, null);
+        assertEquals(List.of("/inactive", "/introspect"), calls);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"orders-auth", "inactive-auth"})
+    void unknownSecondIdPreventsAllIntrospection(String first) {
+        configureClient(true);
+        var services = List.of(first, "missing-auth");
+        ConfigException failure = assertThrows(ConfigException.class, () ->
+                verifier.verifySwt("unknown", "/orders/1", services, null, null));
+        assertTrue(failure.getMessage().contains("missing-auth"));
+        assertTrue(calls.isEmpty());
+    }
+
+    @Test
+    void emptyServiceListUsesPathMapping() {
+        configureClient(true);
+        verify("empty", List.of(), null, null);
+        assertCredentials("empty", "configured:default-secret");
+        assertThrows(ConfigException.class,
+                () -> verifier.verifySwt("unknown", "/missing/1", List.of(), null, null));
     }
 
     @Test
