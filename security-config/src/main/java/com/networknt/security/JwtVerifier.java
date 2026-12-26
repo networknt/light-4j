@@ -25,7 +25,6 @@ import com.networknt.client.oauth.SignKeyRequest;
 import com.networknt.client.oauth.TokenKeyRequest;
 import com.networknt.config.Config;
 import com.networknt.config.ConfigException;
-import com.networknt.config.JsonMapper;
 import com.networknt.exception.ClientException;
 import com.networknt.exception.ExpiredTokenException;
 import com.networknt.status.Status;
@@ -56,6 +55,7 @@ import java.security.cert.X509Certificate;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -99,8 +99,16 @@ public class JwtVerifier extends TokenVerifier {
     static List<String> fingerPrints;
 
     final SecurityConfig settings;
+    private final LongSupplier nanoTime;
+    // Key by configured server, never by a token's kid. Reloaded configurations can be collected.
+    private final Map<Object, JwkRefresh> jwkRefreshes = Collections.synchronizedMap(new WeakHashMap<>());
 
     public JwtVerifier(SecurityConfig cfg) {
+        this(cfg, System::nanoTime);
+    }
+
+    JwtVerifier(SecurityConfig cfg, LongSupplier nanoTime) {
+        this.nanoTime = nanoTime;
         settings = cfg;
         config = cfg;
         this.secondsOfAllowedClockSkew = config.getClockSkewInSeconds();
@@ -256,7 +264,8 @@ public class JwtVerifier extends TokenVerifier {
             throws InvalidJwtException, ExpiredTokenException {
         JwtClaims claims;
         String jwtJson = null;
-        if (Boolean.TRUE.equals(enableJwtCache) && cacheManager != null) {
+        boolean cacheClaims = canCacheClaims(pathPrefix);
+        if (cacheClaims) {
             if(pathPrefix != null) {
                 jwtJson = (String)cacheManager.get(JWT, pathPrefix + ":" + jwt);
             } else {
@@ -303,7 +312,7 @@ public class JwtVerifier extends TokenVerifier {
         // Validate the JWT and process it to the Claims
         jwtContext = consumer.process(jwt);
         claims = jwtContext.getJwtClaims();
-        if (Boolean.TRUE.equals(enableJwtCache) && cacheManager != null) {
+        if (cacheClaims) {
             if(pathPrefix != null) {
                 cacheManager.put(JWT, pathPrefix + ":" + jwt, claims.toJson());
             } else {
@@ -314,6 +323,16 @@ public class JwtVerifier extends TokenVerifier {
             }
         }
         return claims;
+    }
+
+    private static boolean usesMultipleServers(ClientConfig client) {
+        return client.getOAuth() != null && client.isMultipleAuthServers();
+    }
+
+    private boolean canCacheClaims(String pathPrefix) {
+        // Without a prefix, the token alone cannot identify the trusted server.
+        return Boolean.TRUE.equals(enableJwtCache) && cacheManager != null
+                && (pathPrefix != null || !usesMultipleServers(ClientConfig.get()));
     }
 
     /**
@@ -327,7 +346,7 @@ public class JwtVerifier extends TokenVerifier {
     public boolean isScopeInJwt(String jwt, String pathPrefix) throws InvalidJwtException {
         JwtClaims claims;
         String jwtJson = null;
-        if (Boolean.TRUE.equals(enableJwtCache) && cacheManager != null) {
+        if (canCacheClaims(pathPrefix)) {
             if(pathPrefix != null) {
                 jwtJson = (String)cacheManager.get(JWT, pathPrefix + ":" + jwt);
             } else {
@@ -503,7 +522,7 @@ public class JwtVerifier extends TokenVerifier {
                 ClientConfig clientConfig = ClientConfig.get();
                 JsonWebKey jwk = null;
                 if(cacheManager != null) {
-                    if(requestPathOrJwkServiceIds == null) {
+                    if (requestPathOrJwkServiceIds == null || !usesMultipleServers(clientConfig)) {
                         // single oauth server, kid is the key for the jwk cache
                         jwk = (JsonWebKey)cacheManager.get(JWK, kid);
                     } else if(requestPathOrJwkServiceIds instanceof String) {
@@ -534,19 +553,6 @@ public class JwtVerifier extends TokenVerifier {
                     jwk = getJsonWebKeySetForToken(kid, requestPathOrJwkServiceIds);
                     if (jwk == null) {
                         throw new VerificationException("no JWK for kid: " + kid);
-                    }
-                    if(requestPathOrJwkServiceIds == null) {
-                        // single jwk setup and kid is the key for the jwk cache.
-                        cacheJwk(jwk, null);
-                    } else if(requestPathOrJwkServiceIds instanceof String) {
-                        // a single request path is passed in.
-                        String serviceId = getServiceIdByRequestPath(clientConfig, (String)requestPathOrJwkServiceIds);
-                        cacheJwk(jwk, serviceId);
-                    } else if(requestPathOrJwkServiceIds instanceof List) {
-                        // called with a list of serviceIds from the UnifiedSecurityHandler.
-                        for(String serviceId: (List<String>)requestPathOrJwkServiceIds) {
-                            cacheJwk(jwk, serviceId);
-                        }
                     }
                 }
                 logger.debug("Got Json web key set from local cache");
@@ -682,12 +688,12 @@ public class JwtVerifier extends TokenVerifier {
                     throw new ConfigException("serviceId cannot be identified in client.yml with the requestPath = " + requestPath);
                 }
                 authServerConfig = getJwkConfig(clientConfig, serviceId);
-                jwk = retrieveJwk(kid, authServerConfig);
+                jwk = retrieveJwk(kid, authServerConfig, serviceId);
             } else if (requestPathOrJwkServiceIds instanceof List) {
                 List<String> jwkServiceIds = (List<String>)requestPathOrJwkServiceIds;
                 for(String serviceId: jwkServiceIds) {
                     authServerConfig = getJwkConfig(clientConfig, serviceId);
-                    jwk = retrieveJwk(kid, authServerConfig);
+                    jwk = retrieveJwk(kid, authServerConfig, serviceId);
                     if(jwk != null) break;
                 }
             } else {
@@ -695,42 +701,68 @@ public class JwtVerifier extends TokenVerifier {
             }
         } else {
             // get the jwk from the key section in the client.yml token key.
-            jwk = retrieveJwk(kid, null);
+            jwk = retrieveJwk(kid, null, null);
         }
         return jwk;
     }
 
 
-    private JsonWebKey retrieveJwk(String kid, AuthServerConfig config) {
-        // get the jwk with the kid and config map.
-        if (logger.isTraceEnabled() && config != null)
-            logger.trace("multiple oauth config based on path = {}", JsonMapper.toJson(config));
-        // config is not null if isMultipleAuthServers is true. If it is null, then the key section is used from the client.yml
-        TokenKeyRequest keyRequest = new TokenKeyRequest(kid, true, config);
-
-        String key = null;
-        try {
-            if (logger.isDebugEnabled())
-                logger.debug("Getting Json Web Key list from {}", keyRequest.getServerUrl());
-
-            key = OauthHelper.getKey(keyRequest);
-
-            if (logger.isDebugEnabled())
-                logger.debug("Got Json Web Key {} from {} with path {}", key, keyRequest.getServerUrl(), keyRequest.getUri());
-            JsonWebKeySet jsonWebKeySet = new JsonWebKeySet(key);
-            JsonWebKey jwk = jsonWebKeySet.findJsonWebKey(kid, null, SIG, null);
-            if (jwk == null) {
-                jwk = jsonWebKeySet.findJsonWebKey(kid, null, null, null);
-            }
-            return jwk;
-        } catch (JoseException ce) {
-            if (logger.isErrorEnabled())
-                logger.error("Failed to get JWK. - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
-        } catch (ClientException ce) {
-            if (logger.isErrorEnabled())
-                logger.error("Failed to get key - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
+    private JsonWebKey retrieveJwk(String kid, AuthServerConfig server, String serviceId) {
+        if (serviceId != null && server == null) {
+            throw new ConfigException("Unknown JWK service ID: " + serviceId);
         }
-        return null;
+        Object source = server != null ? server : ClientConfig.get().getOAuth().getToken().getKey();
+        JwkRefresh refresh = jwkRefreshes.computeIfAbsent(source, ignored -> new JwkRefresh());
+        JwkSnapshot snapshot = refresh.get(server, serviceId, nanoTime);
+        if (snapshot == null) return null;
+        JsonWebKey key = snapshot.keys().findJsonWebKey(kid, null, SIG, null);
+        if (key == null) key = snapshot.keys().findJsonWebKey(kid, null, null, null);
+        // Never extend the fallback deadline through the external cache.
+        if (key != null && snapshot.fresh()) cacheJwk(key, serviceId);
+        return key;
+    }
+
+    private record JwkSnapshot(JsonWebKeySet keys, boolean fresh) {}
+
+    private static final class JwkRefresh {
+        private static final long INTERVAL = TimeUnit.SECONDS.toNanos(5);
+        private static final long RETRY = TimeUnit.SECONDS.toNanos(1);
+        private static final long MAX_AGE = TimeUnit.SECONDS.toNanos(10);
+        private long completedAt;
+        private long lastSuccess;
+        private long delay;
+        private JwkSnapshot snapshot;
+
+        // Only requests to this server share the wait. Failures never extend the last success.
+        synchronized JwkSnapshot get(AuthServerConfig server, String serviceId, LongSupplier nanoTime) {
+            long now = nanoTime.getAsLong();
+            if (snapshot != null && now - lastSuccess >= MAX_AGE) snapshot = null;
+            if (delay != 0 && now - completedAt < delay) return snapshot;
+
+            try {
+                TokenKeyRequest request = new TokenKeyRequest(null, true, server);
+                snapshot = new JwkSnapshot(new JsonWebKeySet(OauthHelper.getKey(request)), true);
+            } catch (JoseException | ClientException | RuntimeException e) {
+                snapshot = snapshot == null ? null : new JwkSnapshot(snapshot.keys(), false);
+                logger.error("Failed to refresh JWK set for service {} ({}): {}",
+                        serviceId == null ? "default" : serviceId, new Status(GET_KEY_ERROR), e.getClass().getSimpleName());
+            } finally {
+                completedAt = nanoTime.getAsLong();
+            }
+            if (snapshot != null && snapshot.fresh()) {
+                lastSuccess = completedAt;
+                delay = INTERVAL;
+            } else {
+                delay = RETRY;
+                if (!canUseFallback()) snapshot = null;
+            }
+            return snapshot;
+        }
+
+        private boolean canUseFallback() {
+            return snapshot != null && !snapshot.keys().getJsonWebKeys().isEmpty()
+                    && completedAt - lastSuccess < MAX_AGE;
+        }
     }
 
     /**

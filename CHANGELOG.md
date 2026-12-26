@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- With multiple OAuth servers, requests without a path prefix bypass the JWT claims cache so each request verifies against its selected server.
+- JWT verification shares on-demand JWK lookups per configured server and verifier for five seconds. After any failed refresh, the next lookup can retry after one second. The previous set remains usable for at most ten seconds from its successful fetch. Outages can delay discovery of rotated keys. Single-server configurations use the key ID alone for cache lookups even when a service list is supplied. Each key is cached only for its supplying service. Unknown JWK service IDs now raise a configuration error. See [http-client #75](https://github.com/networknt/http-client/issues/75).
+
 - SWT introspection now applies client credentials from headers only to the current request. Concurrent and subsequent requests keep their own credentials. See [#2914](https://github.com/networknt/light-4j/issues/2914).
 
 - Unified security now applies reloaded JWT, simple JWT and SWT settings on the next request, including changes that enable or disable verification. Paths that skip authentication use the latest skip rules immediately. Key server outages still allow on-demand key retrieval. Protected JWT requests receive HTTP 503 during a rebuild or if verifier construction fails. After a failure the next request retries after 30 seconds, or sooner if the security configuration changes. See [#2902](https://github.com/networknt/light-4j/issues/2902).
