@@ -14,6 +14,7 @@ import com.networknt.status.Status;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
@@ -57,16 +58,20 @@ public class SwtVerifier extends TokenVerifier {
             swtServiceIds = List.of(serviceForPath(client, requestPath));
         }
 
-        // Try configured servers in order until one reports an active token.
-        var services = swtServiceIds.iterator();
-        Result<TokenInfo> result;
-        do {
-            String serviceId = services.next();
+        // Resolve the entire list before sending the token to any server.
+        List<AuthServerConfig> servers = new ArrayList<>(swtServiceIds.size());
+        for (String serviceId : swtServiceIds) {
             AuthServerConfig server = getJwkConfig(client, serviceId);
             if (server == null) {
                 throw new ConfigException("Unknown SWT service ID '" + serviceId + "' in client.yml serviceIdAuthServers");
             }
-            result = inspectToken(swt, server, clientId, clientSecret);
+            servers.add(server);
+        }
+
+        var services = servers.iterator();
+        Result<TokenInfo> result;
+        do {
+            result = inspectToken(swt, services.next(), clientId, clientSecret);
         } while (result.isFailure() && services.hasNext());
         return result;
     }

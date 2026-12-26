@@ -12,6 +12,8 @@
 
 ### Upgrading unified security
 
+- Check every entry in `swtServiceIds` against `client.yml` before upgrading. With multiple auth servers enabled, an unknown ID anywhere in the list prevents all introspection for that request, even if an earlier server would accept the token. Blank entries are ignored. If no IDs remain, the request uses `pathPrefixServices`. See [#2917](https://github.com/networknt/light-4j/issues/2917).
+
 - Anonymous prefixes now match whole path segments. `/health` allows `/health` and `/health/live`, but `/healthcare` needs its own rule. Blank settings and empty entries such as the first item in `,/health` no longer make every path anonymous. A trailing slash still matches descendants, and `/` still permits every path.
 - Each path that requires an API key through unified security needs a matching entry in `apikey.yml`. The standalone API key handler still skips unconfigured paths.
 - Unified security removes incoming headers named by `security.passThroughClaims` before authentication. Only verified claims with a value populate those headers. If multiple claims map to one header, a missing claim no longer erases a verified value. Check any downstream dependencies on client-supplied values before upgrading. See [#2901](https://github.com/networknt/light-4j/issues/2901).
