@@ -3,6 +3,7 @@ package com.networknt.security;
 import com.networknt.client.AuthServerConfig;
 import com.networknt.client.ClientConfig;
 import com.networknt.config.Config;
+import com.networknt.config.ConfigException;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -51,9 +52,10 @@ class SwtCredentialIsolationTest {
         var endpoint = Map.of("server_url", "http://127.0.0.1:" + server.getAddress().getPort(),
                 "uri", "/introspect", "client_id", "configured", "client_secret", "default-secret");
         var settings = new HashMap<>(original);
-        settings.put("pathPrefixServices", Map.of("/orders", "orders-auth"));
+        settings.put("pathPrefixServices", Map.of("/orders", "orders-auth", "/missing", "missing-auth"));
         settings.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
-        var keys = multiple ? Map.of("serviceIdAuthServers", Map.of("orders-auth", endpoint)) : endpoint;
+        var keys = new HashMap<String, Object>(endpoint);
+        if (multiple) keys.put("serviceIdAuthServers", Map.of("orders-auth", endpoint));
         settings.put("oauth", Map.of("multipleAuthServers", multiple, "token", Map.of("key", keys)));
         cache.clearConfigCache(ClientConfig.CONFIG_NAME);
         cache.putInConfigCache(ClientConfig.CONFIG_NAME, settings);
@@ -99,6 +101,27 @@ class SwtCredentialIsolationTest {
         assertSame(shared, verifier.getJwkConfig(ClientConfig.get(), "orders-auth"));
         assertArrayEquals("configured".toCharArray(), shared.getClientId());
         assertArrayEquals("default-secret".toCharArray(), shared.getClientSecret());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void unknownServiceNeverSendsTokenToDefaultServer(boolean byServiceId) {
+        configureClient(true);
+        List<String> services = byServiceId ? List.of("missing-auth") : null;
+        String path = byServiceId ? "/orders/1" : "/missing/1";
+        ConfigException failure = assertThrows(ConfigException.class,
+                () -> verifier.verifySwt("unknown", path, services, null, null));
+        assertTrue(failure.getMessage().contains("missing-auth"));
+        assertTrue(received.isEmpty());
+    }
+
+    @Test
+    void emptyServiceListUsesPathMapping() {
+        configureClient(true);
+        verify("empty", List.of(), null, null);
+        assertCredentials("empty", "configured:default-secret");
+        assertThrows(ConfigException.class,
+                () -> verifier.verifySwt("unknown", "/missing/1", List.of(), null, null));
     }
 
     @Test

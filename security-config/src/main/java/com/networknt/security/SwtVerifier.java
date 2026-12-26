@@ -46,67 +46,53 @@ public class SwtVerifier extends TokenVerifier {
      * @return {@link Result} of {@link TokenInfo}.
      */
     public Result<TokenInfo> verifySwt(String swt, String requestPath, List<String> swtServiceIds, String clientId, String clientSecret) {
-        // based on the pathPrefix to find the serviceId, based on the serviceId to find the introspection configuration
-        return getTokenInfoForToken(swt, swtServiceIds != null ? swtServiceIds : requestPath, clientId, clientSecret);
+        ClientConfig client = ClientConfig.get();
+        if (!client.getOAuth().isMultipleAuthServers()) {
+            return inspectToken(swt, new AuthServerConfig(), clientId, clientSecret);
+        }
+        if (swtServiceIds == null || swtServiceIds.isEmpty()) {
+            if (requestPath == null) {
+                return inspectToken(swt, new AuthServerConfig(), clientId, clientSecret);
+            }
+            swtServiceIds = List.of(serviceForPath(client, requestPath));
+        }
+
+        // Try configured servers in order until one reports an active token.
+        var services = swtServiceIds.iterator();
+        Result<TokenInfo> result;
+        do {
+            String serviceId = services.next();
+            AuthServerConfig server = getJwkConfig(client, serviceId);
+            if (server == null) {
+                throw new ConfigException("Unknown SWT service ID '" + serviceId + "' in client.yml serviceIdAuthServers");
+            }
+            result = inspectToken(swt, server, clientId, clientSecret);
+        } while (result.isFailure() && services.hasNext());
+        return result;
     }
 
-    /**
-     * Retrieve token info from an oauth server introspection endpoint with the swt. This method is used when a new swt
-     * is received. It will look up the key service by request path or serviceId  first.
-     *
-     * @param swt         String of simple web token
-     * @param requestPathOrSwtServiceIds String of request path or list of strings for swtServiceIds
-     * @return {@link Result} of {@link TokenInfo}.
-     */
-    @SuppressWarnings("unchecked")
-    private Result<TokenInfo> getTokenInfoForToken(String swt, Object requestPathOrSwtServiceIds, String clientId, String clientSecret) {
-        ClientConfig clientConfig = ClientConfig.get();
-        Result<TokenInfo> result = null;
-
-        if (requestPathOrSwtServiceIds != null && clientConfig.getOAuth().isMultipleAuthServers()) {
-            if(requestPathOrSwtServiceIds instanceof String) {
-                String requestPath = (String)requestPathOrSwtServiceIds;
-                Map<String, String> pathPrefixServices = clientConfig.getPathPrefixServices();
-                if (pathPrefixServices == null || pathPrefixServices.isEmpty()) {
-                    throw new ConfigException("pathPrefixServices property is missing or has an empty value in client.yml");
-                }
-                // lookup the serviceId based on the full path and the prefix mapping by iteration here.
-                String serviceId = null;
-                for (Map.Entry<String, String> entry : pathPrefixServices.entrySet()) {
-                    if (requestPath.startsWith(entry.getKey())) {
-                        serviceId = entry.getValue();
-                    }
-                }
-                if (serviceId == null) {
-                    throw new ConfigException("serviceId cannot be identified in client.yml with the requestPath = " + requestPath);
-                }
-                result = inspectToken(swt, getJwkConfig(clientConfig, serviceId), clientId, clientSecret);
-            } else if (requestPathOrSwtServiceIds instanceof List) {
-                // for this particular path prefix, there are two OAuth servers set up to inspect the token. Which one is success
-                // with active true will be used. Here we just return the one entry with active equal to true.
-                List<String> swtServiceIds = (List<String>)requestPathOrSwtServiceIds;
-                for(String serviceId: swtServiceIds) {
-                    result = inspectToken(swt, getJwkConfig(clientConfig, serviceId), clientId, clientSecret);
-                    if(result.isSuccess()) {
-                        // find the first success, we need to break the loop.
-                        break;
-                    }
-                }
-                // at this moment, the last result will be return if all of them are failures.
-            } else {
-                throw new ConfigException("requestPathOrSwtServiceIds must be a string or a list of strings");
-            }
-        } else {
-            result = inspectToken(swt, new AuthServerConfig(), clientId, clientSecret);
+    private static String serviceForPath(ClientConfig client, String requestPath) {
+        Map<String, String> paths = client.getPathPrefixServices();
+        if (paths == null || paths.isEmpty()) {
+            throw new ConfigException("pathPrefixServices property is missing or has an empty value in client.yml");
         }
-        return result;
+        String serviceId = null;
+        for (Map.Entry<String, String> entry : paths.entrySet()) {
+            if (requestPath.startsWith(entry.getKey())) {
+                serviceId = entry.getValue();
+            }
+        }
+        if (serviceId == null) {
+            throw new ConfigException("serviceId cannot be identified in client.yml with the requestPath = " + requestPath);
+        }
+        return serviceId;
     }
 
     private Result<TokenInfo> inspectToken(String swt, AuthServerConfig authServerConfig,
                                            String clientId, String clientSecret) {
         TokenIntrospectionRequest introspectionRequest = new TokenIntrospectionRequest(swt, authServerConfig);
         // The selected server may be shared by all requests. Override only this request's credentials.
-        if (authServerConfig != null && clientId != null && clientSecret != null) {
+        if (clientId != null && clientSecret != null) {
             introspectionRequest.setClientId(clientId);
             introspectionRequest.setClientSecret(clientSecret);
         }
