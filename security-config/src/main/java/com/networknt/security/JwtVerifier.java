@@ -129,7 +129,7 @@ public class JwtVerifier extends TokenVerifier {
         if(logger.isTraceEnabled())
             logger.trace("keyResolver = {} bootstrapFromKeyService = {}", keyResolver, bootstrapFromKeyService);
         if (JWT_KEY_RESOLVER_JWKS.equals(keyResolver) && bootstrapFromKeyService) {
-            loadJsonWebKeys();
+            loadJsonWebKeys(this);
         }
     }
 
@@ -623,12 +623,12 @@ public class JwtVerifier extends TokenVerifier {
     }
 
     /** Bootstrap all configured JWK servers, keeping each service's cache keys separate. */
-    private void loadJsonWebKeys() {
+    private static void loadJsonWebKeys(JwtVerifier verifier) {
         ClientConfig client = ClientConfig.get();
         OAuthTokenKeyConfig keys = client.getOAuth().getToken().getKey();
         if (!client.getOAuth().isMultipleAuthServers()) {
             audience = keys.getAudience();
-            loadKeySet(client, null, null);
+            verifier.loadKeySet(client, null, null);
             return;
         }
 
@@ -644,7 +644,7 @@ public class JwtVerifier extends TokenVerifier {
             if (server.getClientId() != null && server.getClientSecret() != null) continue;
             String serviceId = entry.getKey();
             if (server.getAudience() != null) audienceMap.put(serviceId, server.getAudience());
-            loadKeySet(client, serviceId, server);
+            verifier.loadKeySet(client, serviceId, server);
         }
     }
 
