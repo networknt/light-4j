@@ -12,13 +12,17 @@ import org.jose4j.jwk.RsaJwkGenerator;
 import org.jose4j.jws.AlgorithmIdentifiers;
 import org.jose4j.jws.JsonWebSignature;
 import org.jose4j.jwt.JwtClaims;
+import org.jose4j.jwt.consumer.InvalidJwtException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.security.cert.X509Certificate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -37,7 +41,7 @@ class JwkRefreshTest {
     private final Map<String, Object> originalClient = ClientConfig.get().getMappedConfig();
     private final Map<String, Object> originalSecurity = SecurityConfig.load().getMappedConfig();
     private final SecurityConfig oldConfig = JwtVerifier.config;
-    private final Map<String, java.security.cert.X509Certificate> oldCertificates = JwtVerifier.certMap;
+    private final Map<String, X509Certificate> oldCertificates = JwtVerifier.certMap;
     private final List<String> oldFingerprints = JwtVerifier.fingerPrints;
     private final String oldAudience = JwtVerifier.audience;
     private final Map<String, String> oldAudiences = JwtVerifier.audienceMap;
@@ -272,7 +276,7 @@ class JwkRefreshTest {
             assertEquals("fixture", verifier.verifyJwt(current, false, true, null, "/other/orders", List.of()).getSubject());
             clock.addAndGet(TimeUnit.SECONDS.toNanos(11));
         }
-        assertTrue(entries.containsKey("other:current"));
+        assertEquals(1, entries.size());
         assertEquals(1, otherCalls.get());
         assertEquals(0, calls.get());
     }
@@ -295,7 +299,7 @@ class JwkRefreshTest {
         String current = token("current");
         var services = List.of("first", "other");
         assertEquals("fixture", verifier.verifyJwt(current, false, true, null, null, services).getSubject());
-        assertTrue(entries.containsKey("current"));
+        assertEquals(1, entries.size());
         clock.set(TimeUnit.SECONDS.toNanos(11));
         response = "unavailable";
         assertEquals("fixture", verifier.verifyJwt(current, false, true, null, null, services).getSubject());
@@ -373,7 +377,7 @@ class JwkRefreshTest {
         publish("current");
         String current = token("current");
         assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
-        assertTrue(entries.containsKey(current));
+        assertEquals(1, entries.size());
         response = "unavailable";
         clock.set(TimeUnit.SECONDS.toNanos(11));
         assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
@@ -391,7 +395,114 @@ class JwkRefreshTest {
         var other = List.of("other");
         assertThrows(VerificationException.class, () -> verifier.verifyJwt(current, false, true, null, null, other));
         assertEquals(1, otherCalls.get());
-        assertEquals(List.of("first:current"), List.copyOf(entries.keySet()));
+        assertEquals(1, entries.size());
+    }
+
+    @Test
+    void cachedClaimsAreReusedOnlyForTheSameServiceList() throws Exception {
+        var verifier = verifier(true);
+        verifier.enableJwtCache = true;
+        attachCache(verifier, JwtVerifier.JWT);
+        publish("current");
+        String current = token("current");
+        var first = List.of("first");
+        var other = List.of("other");
+        assertEquals("fixture", verifier.verifyJwt(current, false, true, "/api", "/api/a", first).getSubject());
+        response = "{\"keys\":[]}";
+        clock.set(TimeUnit.SECONDS.toNanos(11));
+        assertThrows(VerificationException.class,
+                () -> verifier.verifyJwt(current, false, true, "/api", "/api/a", other));
+        assertEquals(1, otherCalls.get());
+        assertEquals("fixture", verifier.verifyJwt(current, false, true, "/api", "/api/a", first).getSubject());
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void replacedVerifierIgnoresClaimsForARemovedCertificate() throws Exception {
+        var old = verifier(false);
+        old.enableJwtCache = true;
+        attachCache(old, JwtVerifier.JWT);
+        var certificate = mock(X509Certificate.class);
+        when(certificate.getPublicKey()).thenReturn(signingKey.getPublicKey());
+        when(certificate.getEncoded()).thenReturn(new byte[]{1});
+        JwtVerifier.certMap = Map.of("current", certificate);
+        String current = token("current");
+        assertEquals("fixture", old.verifyJwt(current, false, true).getSubject());
+
+        // The new settings no longer contain the certificate.
+        var replacement = verifier(false);
+        replacement.enableJwtCache = true;
+        replacement.cacheManager = old.cacheManager;
+        reject(replacement, current);
+    }
+
+    @Test
+    void replacedVerifierChecksAChangedAudience() throws Exception {
+        var old = verifier(false);
+        old.enableJwtCache = true;
+        attachCache(old, JwtVerifier.JWT);
+        publish("current");
+        String current = token("current");
+        assertEquals("fixture", old.verifyJwt(current, false, true).getSubject());
+
+        var replacement = verifier(false);
+        replacement.enableJwtCache = true;
+        replacement.cacheManager = old.cacheManager;
+        JwtVerifier.audience = "required";
+        assertThrows(InvalidJwtException.class, () -> replacement.verifyJwt(current, false, true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {JwtVerifier.JWT, JwtVerifier.JWK})
+    void clientReloadIgnoresEarlierCacheEntries(String name) throws Exception {
+        var verifier = verifier(false);
+        verifier.enableJwtCache = true;
+        attachCache(verifier, name);
+        publish("current");
+        String current = token("current");
+        assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
+        response = "{\"keys\":[]}";
+        assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
+        assertEquals(1, calls.get());
+        configureClient(false);
+        reject(verifier, current);
+        assertEquals(2, calls.get());
+    }
+
+    @Test
+    void replacedVerifierIgnoresKeysCachedBeforeTheReload() throws Exception {
+        var old = verifier(false);
+        attachCache(old, JwtVerifier.JWK);
+        publish("current");
+        String current = token("current");
+        assertEquals("fixture", old.verifyJwt(current, false, true).getSubject());
+        response = "{\"keys\":[]}";
+        var replacement = verifier(false);
+        replacement.cacheManager = old.cacheManager;
+        reject(replacement, current);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void bootstrappedKeysAreFoundWithoutAnotherLookup(boolean multiple) throws Exception {
+        var security = new HashMap<>(SecurityConfig.load().getMappedConfig());
+        security.put("bootstrapFromKeyService", true);
+        replace(SecurityConfig.CONFIG_NAME, security);
+        publish("current");
+        var entries = new HashMap<String, Object>();
+        var manager = mock(CacheManager.class);
+        when(manager.get(eq(JwtVerifier.JWK), anyString())).thenAnswer(call -> entries.get(call.getArgument(1)));
+        doAnswer(call -> entries.put(call.getArgument(1), call.getArgument(2)))
+                .when(manager).put(eq(JwtVerifier.JWK), anyString(), any());
+        try (var managers = mockStatic(CacheManager.class)) {
+            managers.when(CacheManager::getInstance).thenReturn(manager);
+            configureClient(multiple);
+            var verifier = new JwtVerifier(SecurityConfig.load(), clock::get);
+            int loaded = calls.get() + otherCalls.get();
+            var services = multiple ? List.of("first") : null;
+            assertEquals("fixture", verifier.verifyJwt(token("current"), false, true, null, null, services).getSubject());
+            assertEquals(loaded, calls.get() + otherCalls.get());
+        }
     }
 
     @Test
