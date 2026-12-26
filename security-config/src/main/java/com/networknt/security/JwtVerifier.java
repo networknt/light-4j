@@ -19,7 +19,6 @@ package com.networknt.security;
 import com.networknt.cache.CacheManager;
 import com.networknt.client.AuthServerConfig;
 import com.networknt.client.ClientConfig;
-import com.networknt.client.OAuthTokenConfig;
 import com.networknt.client.OAuthTokenKeyConfig;
 import com.networknt.client.oauth.OauthHelper;
 import com.networknt.client.oauth.SignKeyRequest;
@@ -99,7 +98,10 @@ public class JwtVerifier extends TokenVerifier {
     static Map<String, String> audienceMap; // this is the audience map from the client.yml with multiple oauth providers.
     static List<String> fingerPrints;
 
+    final SecurityConfig settings;
+
     public JwtVerifier(SecurityConfig cfg) {
+        settings = cfg;
         config = cfg;
         this.secondsOfAllowedClockSkew = config.getClockSkewInSeconds();
         this.bootstrapFromKeyService = config.isBootstrapFromKeyService();
@@ -115,7 +117,7 @@ public class JwtVerifier extends TokenVerifier {
         if(logger.isTraceEnabled())
             logger.trace("keyResolver = {} bootstrapFromKeyService = {}", keyResolver, bootstrapFromKeyService);
         if (JWT_KEY_RESOLVER_JWKS.equals(keyResolver) && bootstrapFromKeyService) {
-            getJsonWebKeyMap();
+            getJsonWebKeyMap(cacheManager);
         }
     }
 
@@ -590,117 +592,53 @@ public class JwtVerifier extends TokenVerifier {
         }
     }
 
-    /**
-     * Retrieve JWK set from all possible oauth servers. If there are multiple servers in the client.yml, get all
-     * the jwk by iterate all of them. In case we have multiple jwks, the cache will have a prefix so that verify
-     * action won't cross fired.
-     *
-     */
-    @SuppressWarnings("unchecked")
-    private void getJsonWebKeyMap() {
-        // the jwk indicator will ensure that the kid is not concat to the uri for path parameter.
-        // the kid is not needed to get JWK. We need to figure out only one jwk server or multiple.
-        ClientConfig clientConfig = ClientConfig.get();
-        OAuthTokenConfig tokenConfig = clientConfig.getOAuth().getToken();
-        OAuthTokenKeyConfig keyConfig = tokenConfig.getKey();
-        if (clientConfig.getOAuth().isMultipleAuthServers()) {
-            // iterate all the configured auth server to get JWK.
-            Map<String, AuthServerConfig> serviceIdAuthServers = keyConfig.getServiceIdAuthServers();
-            if (serviceIdAuthServers != null && !serviceIdAuthServers.isEmpty()) {
-                audienceMap = new HashMap<>();
-                for (Map.Entry<String, AuthServerConfig> entry : serviceIdAuthServers.entrySet()) {
-                    String serviceId = entry.getKey();
-                    AuthServerConfig authServerConfig = entry.getValue();
-                    // based on the configuration, we can identify if the entry is for jwk retrieval for jwt or swt introspection. For jwk,
-                    // there is no clientId and clientSecret. For token introspection, clientId and clientSecret is in the config.
-                    if(authServerConfig.getClientId() != null && authServerConfig.getClientSecret() != null) {
-                        // this is the entry for swt introspection, skip here.
-                        continue;
-                    }
-                    // construct audience map for audience validation.
-                    String audience = authServerConfig.getAudience();
-                    if (audience != null) {
-                        if (logger.isTraceEnabled()) logger.trace("audience {} is mapped to serviceId {}", audience, serviceId);
-                        audienceMap.put(serviceId, audience);
-                    }
-                    // get the jwk from the auth server.
-                    TokenKeyRequest keyRequest = new TokenKeyRequest(null, true, authServerConfig);
-                    String key = null;
-                    try {
-                        if (logger.isDebugEnabled())
-                            logger.debug("Getting Json Web Key list from {} for serviceId {}", keyRequest.getServerUrl(), entry.getKey());
-                        key = OauthHelper.getKey(keyRequest);
-                        if (logger.isDebugEnabled()) logger.debug("Got Json Web Key = {}", key);
-                        // find all use = sig keys
-                        List<JsonWebKey> jwkList = new JsonWebKeySet(key).findJsonWebKeys(null, null, SIG, null);
-                        if(jwkList == null || jwkList.isEmpty()) {
-                            jwkList = new JsonWebKeySet(key).getJsonWebKeys();
-                        }
-                        if (jwkList == null || jwkList.isEmpty()) {
-                            if (logger.isErrorEnabled())
-                                logger.error("Cannot get JWK from OAuth server. response = {}", key);
-                        } else {
-                            if(cacheManager != null) {
-                                for (JsonWebKey jwk : jwkList) {
-                                    cacheManager.put(JWK, serviceId + ":" + jwk.getKeyId(), jwk);
-                                    if (logger.isDebugEnabled())
-                                        logger.debug("Successfully cached JWK for serviceId {} kid {} with key {}", serviceId, jwk.getKeyId(), serviceId + ":" + jwk.getKeyId());
-                                }
-                            }
-                        }
-                    } catch (JoseException ce) {
-                        if (logger.isErrorEnabled())
-                            logger.error("Failed to get JWK set. - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
+    /** Bootstrap all configured JWK servers, keeping each service's cache keys separate. */
+    private static void getJsonWebKeyMap(CacheManager cacheManager) {
+        ClientConfig client = ClientConfig.get();
+        OAuthTokenKeyConfig keys = client.getOAuth().getToken().getKey();
+        if (!client.getOAuth().isMultipleAuthServers()) {
+            audience = keys.getAudience();
+            loadKeySet(null, null, cacheManager);
+            return;
+        }
 
-                    } catch (ClientException ce) {
+        Map<String, AuthServerConfig> servers = keys.getServiceIdAuthServers();
+        if (servers == null || servers.isEmpty()) {
+            logger.error("serviceIdAuthServers property is missing or empty in the token key configuration");
+            return;
+        }
+        audienceMap = new HashMap<>();
+        for (Map.Entry<String, AuthServerConfig> entry : servers.entrySet()) {
+            AuthServerConfig server = entry.getValue();
+            // Servers with credentials are used for SWT introspection.
+            if (server.getClientId() != null && server.getClientSecret() != null) continue;
+            String serviceId = entry.getKey();
+            if (server.getAudience() != null) audienceMap.put(serviceId, server.getAudience());
+            loadKeySet(serviceId, server, cacheManager);
+        }
+    }
 
-                        if (logger.isErrorEnabled())
-                            logger.error("Failed to get key. - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
-                    }
-                }
-            } else {
-                // log an error as there is no service entry for the jwk retrieval.
-                logger.error("serviceIdAuthServers property is missing or empty in the token key configuration");
+    private static void loadKeySet(String serviceId, AuthServerConfig server, CacheManager cacheManager) {
+        TokenKeyRequest request = new TokenKeyRequest(null, true, server);
+        try {
+            JsonWebKeySet keySet = new JsonWebKeySet(OauthHelper.getKey(request));
+            List<JsonWebKey> keys = keySet.findJsonWebKeys(null, null, SIG, null);
+            if (keys == null || keys.isEmpty()) keys = keySet.getJsonWebKeys();
+            if (keys == null || keys.isEmpty()) {
+                // Preserve the single-server constructor's existing fail-fast behavior.
+                if (server == null) throw new IllegalStateException("Empty JWK set from OAuth server");
+                logger.error("Empty JWK set for service {}", serviceId);
+                return;
             }
-        } else {
-            // get audience from the key config
-            audience = keyConfig.getAudience();
-            if(logger.isTraceEnabled()) logger.trace("A single audience {} is configured in client.yml", audience);
-            // there is only one jwk server.
-            TokenKeyRequest keyRequest = new TokenKeyRequest(null, true, null);
-            String key = null;
-            try {
-                if (logger.isDebugEnabled())
-                    logger.debug("Getting Json Web Key list from {}", keyRequest.getServerUrl());
-
-                key = OauthHelper.getKey(keyRequest);
-
-                if (logger.isDebugEnabled()) logger.debug("Got Json Web Key = {}", key);
-                // find all use = sig keys
-                List<JsonWebKey> jwkList = new JsonWebKeySet(key).findJsonWebKeys(null, null, SIG, null);
-                if(jwkList == null || jwkList.isEmpty()) {
-                    jwkList = new JsonWebKeySet(key).getJsonWebKeys();
+            if (cacheManager != null) {
+                for (JsonWebKey key : keys) {
+                    String id = serviceId == null ? key.getKeyId() : serviceId + ":" + key.getKeyId();
+                    cacheManager.put(JWK, id, key);
                 }
-                if (jwkList == null || jwkList.isEmpty()) {
-                    throw new IllegalStateException("cannot get JWK from OAuth server. response = " + key);
-                }
-                if(cacheManager != null) {
-                    for (JsonWebKey jwk : jwkList) {
-                        cacheManager.put(JWK, jwk.getKeyId(), jwk);
-                        if (logger.isDebugEnabled())
-                            logger.debug("Successfully cached JWK for kid {}", jwk.getKeyId());
-                    }
-                }
-            } catch (JoseException ce) {
-
-                if (logger.isErrorEnabled())
-                    logger.error("Failed to get JWK. - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
-
-            } catch (ClientException ce) {
-
-                if (logger.isErrorEnabled())
-                    logger.error("Failed to get Key. - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
             }
+        } catch (JoseException | ClientException e) {
+            logger.error("Failed to load JWK set for service {} ({}): {}", serviceId, new Status(GET_KEY_ERROR),
+                    e.getClass().getSimpleName());
         }
     }
 
