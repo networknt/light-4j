@@ -84,7 +84,7 @@ class JwkRefreshTest {
         var keys = multiple ? Map.of("serviceIdAuthServers", Map.of("first", first, "other", other)) : first;
         var client = new HashMap<>(originalClient);
         client.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
-        client.put("pathPrefixServices", Map.of("/first", "first"));
+        client.put("pathPrefixServices", Map.of("/first", "first", "/other", "other"));
         client.put("oauth", Map.of("multipleAuthServers", multiple, "token", Map.of("key", keys)));
         replace(ClientConfig.CONFIG_NAME, client);
     }
@@ -229,15 +229,83 @@ class JwkRefreshTest {
         assertEquals(0, otherCalls.get());
     }
 
+    private Map<String, Object> attachCache(JwtVerifier verifier, String name) {
+        var entries = new HashMap<String, Object>();
+        var manager = mock(CacheManager.class);
+        when(manager.get(eq(name), anyString())).thenAnswer(call -> entries.get(call.getArgument(1)));
+        doAnswer(call -> entries.put(call.getArgument(1), call.getArgument(2)))
+                .when(manager).put(eq(name), anyString(), any());
+        verifier.cacheManager = manager;
+        return entries;
+    }
+
+    @Test
+    void serviceListUsesBareKeyIdInSingleServerMode() throws Exception {
+        var verifier = verifier(false);
+        var entries = attachCache(verifier, JwtVerifier.JWK);
+        publish("current");
+        String current = token("current");
+        var services = List.of("first", "other");
+        assertEquals("fixture", verifier.verifyJwt(current, false, true, null, null, services).getSubject());
+        assertTrue(entries.containsKey("current"));
+        clock.set(TimeUnit.SECONDS.toNanos(11));
+        response = "unavailable";
+        assertEquals("fixture", verifier.verifyJwt(current, false, true, null, null, services).getSubject());
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void retriesAfterOneSecondEvenWithFallbackKeys() throws Exception {
+        var verifier = verifier(false);
+        publish("current");
+        String current = token("current");
+        assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
+        clock.set(TimeUnit.SECONDS.toNanos(5));
+        response = "unavailable";
+        assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
+        publish("rotated");
+        String rotated = token("rotated");
+        clock.set(TimeUnit.MILLISECONDS.toNanos(5999));
+        reject(verifier, rotated);
+        assertEquals(2, calls.get());
+        clock.set(TimeUnit.SECONDS.toNanos(6));
+        assertEquals("fixture", verifier.verifyJwt(rotated, false, true).getSubject());
+        assertEquals(3, calls.get());
+    }
+
+    @Test
+    void unprefixedClaimsAreNotSharedAcrossServers() throws Exception {
+        var verifier = verifier(true);
+        verifier.enableJwtCache = true;
+        var entries = attachCache(verifier, JwtVerifier.JWT);
+        publish("current");
+        String current = token("current");
+        assertEquals("fixture", verifier.verifyJwt(current, false, true, null, "/first", null).getSubject());
+        response = "{\"keys\":[]}";
+        assertThrows(VerificationException.class, () -> verifier.verifyJwt(current, false, true, null, "/other", null));
+        assertEquals(1, otherCalls.get());
+        assertTrue(entries.isEmpty());
+    }
+
+    @Test
+    void singleServerStillCachesUnprefixedClaims() throws Exception {
+        var verifier = verifier(false);
+        verifier.enableJwtCache = true;
+        var entries = attachCache(verifier, JwtVerifier.JWT);
+        publish("current");
+        String current = token("current");
+        assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
+        assertTrue(entries.containsKey(current));
+        response = "unavailable";
+        clock.set(TimeUnit.SECONDS.toNanos(11));
+        assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
+        assertEquals(1, calls.get());
+    }
+
     @Test
     void onlyTheSupplyingServiceCachesTheKey() throws Exception {
         var verifier = verifier(true);
-        var entries = new HashMap<String, Object>();
-        var manager = mock(CacheManager.class);
-        when(manager.get(eq(JwtVerifier.JWK), anyString())).thenAnswer(call -> entries.get(call.getArgument(1)));
-        doAnswer(call -> entries.put(call.getArgument(1), call.getArgument(2)))
-                .when(manager).put(eq(JwtVerifier.JWK), anyString(), any());
-        verifier.cacheManager = manager;
+        var entries = attachCache(verifier, JwtVerifier.JWK);
         publish("current");
         String current = token("current");
         assertEquals("fixture", verifier.verifyJwt(current, false, true, null, null, List.of("first", "other")).getSubject());
