@@ -21,6 +21,7 @@ import org.slf4j.LoggerFactory;
 import java.nio.ByteBuffer;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -115,7 +116,7 @@ public class ResponseTransformerInterceptor implements ResponseInterceptor {
                 } else {
                     if (logger.isDebugEnabled())
                         logger.debug("auditInfo is NULL. Grab endpoint from exchange.");
-                    endpoint = exchange.getRequestPath() + "@" + method.toString().toLowerCase();
+                    endpoint = exchange.getRequestPath() + "@" + method.toString().toLowerCase(Locale.ROOT);
                 }
 
                 // checked the RuleExecutor to ensure it is loaded. If not, return an error to the caller.
@@ -132,9 +133,9 @@ public class ResponseTransformerInterceptor implements ResponseInterceptor {
                 }
 
                 // Grab ServiceEntry from config
-                endpoint = ConfigUtils.toInternalKey(exchange.getRequestMethod().toString().toLowerCase(), exchange.getRequestURI());
+                endpoint = ConfigUtils.toInternalKey(exchange.getRequestMethod().toString().toLowerCase(Locale.ROOT), exchange.getRequestURI());
                 if(logger.isDebugEnabled()) logger.debug("request endpoint: {}", endpoint);
-                serviceEntry = ConfigUtils.findServiceEntry(exchange.getRequestMethod().toString().toLowerCase(), exchange.getRequestURI(), endpointRules);
+                serviceEntry = ConfigUtils.findServiceEntry(exchange.getRequestMethod().toString().toLowerCase(Locale.ROOT), exchange.getRequestURI(), endpointRules);
                 if(logger.isDebugEnabled()) logger.debug("request serviceEntry: {}", serviceEntry);
 
                 // get the rules (maybe multiple) based on the endpoint.

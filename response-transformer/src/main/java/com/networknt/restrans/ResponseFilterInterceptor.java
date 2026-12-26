@@ -122,13 +122,13 @@ public class ResponseFilterInterceptor implements ResponseInterceptor {
                 } else {
                     if (logger.isDebugEnabled())
                         logger.debug("auditInfo is NULL. Grab endpoint from exchange.");
-                    endpoint = exchange.getRequestPath() + "@" + method.toString().toLowerCase();
+                    endpoint = exchange.getRequestPath() + "@" + method.toString().toLowerCase(Locale.ROOT);
                 }
 
                 // Grab ServiceEntry from config
-                // endpoint = ConfigUtils.toInternalKey(exchange.getRequestMethod().toString().toLowerCase(), exchange.getRequestURI());
+                // endpoint = ConfigUtils.toInternalKey(exchange.getRequestMethod().toString().toLowerCase(Locale.ROOT), exchange.getRequestURI());
                 if(logger.isDebugEnabled()) logger.debug("request endpoint: {}", endpoint);
-                serviceEntry = ConfigUtils.findServiceEntry(exchange.getRequestMethod().toString().toLowerCase(), exchange.getRequestURI(), endpointRules);
+                serviceEntry = ConfigUtils.findServiceEntry(exchange.getRequestMethod().toString().toLowerCase(Locale.ROOT), exchange.getRequestURI(), endpointRules);
                 if(logger.isDebugEnabled()) logger.debug("request serviceEntry: {}", serviceEntry);
 
                 // get the rules (maybe multiple) based on the endpoint.
