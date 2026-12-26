@@ -6,6 +6,7 @@ import com.networknt.utility.HashUtil;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
+import io.undertow.util.AttachmentKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +29,7 @@ public class ApiKeyHandler implements MiddlewareHandler {
     static final Logger logger = LoggerFactory.getLogger(ApiKeyHandler.class);
     static final String API_KEY_MISMATCH = "ERR10075";
 
+    private static final AttachmentKey<Boolean> REQUIRED = AttachmentKey.create(Boolean.class);
     private volatile HttpHandler next;
     private volatile String configName = ApiKeyConfig.CONFIG_NAME;
 
@@ -77,6 +79,17 @@ public class ApiKeyHandler implements MiddlewareHandler {
         }
     }
 
+    /** Require a configured match for this call while preserving custom handleApiKey overrides. */
+    public boolean handleRequiredApiKey(HttpServerExchange exchange, String requestPath) {
+        Boolean previous = exchange.putAttachment(REQUIRED, Boolean.TRUE);
+        try {
+            return handleApiKey(exchange, requestPath);
+        } finally {
+            if (previous == null) exchange.removeAttachment(REQUIRED);
+            else exchange.putAttachment(REQUIRED, previous);
+        }
+    }
+
     public boolean handleApiKey(HttpServerExchange exchange, String requestPath) {
         if(logger.isTraceEnabled()) logger.trace("requestPath = {}", requestPath);
         ApiKeyConfig config = ApiKeyConfig.load(configName);
@@ -114,8 +127,7 @@ public class ApiKeyHandler implements MiddlewareHandler {
                 }
             }
             if(!found) {
-                // the request path is no in the configuration, consider pass and go to the next handler.
-                return true;
+                return allowUnconfiguredPath(exchange, requestPath);
             }
             if(!matched) {
                 // at this moment, if not matched, then return an error message.
@@ -125,7 +137,14 @@ public class ApiKeyHandler implements MiddlewareHandler {
                 exchange.endExchange();
                 return false;
             }
+            return true;
         }
-        return true;
+        return allowUnconfiguredPath(exchange, requestPath);
+    }
+
+    private boolean allowUnconfiguredPath(HttpServerExchange exchange, String requestPath) {
+        if (!Boolean.TRUE.equals(exchange.getAttachment(REQUIRED))) return true;
+        logger.error("Unified security requires an API key but no apikey.yml entry covers path {}", requestPath);
+        return false;
     }
 }

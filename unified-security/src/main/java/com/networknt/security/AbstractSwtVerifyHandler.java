@@ -160,16 +160,25 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                     status = this.hasValidScope(exchange, scopeHeader, secondaryScopes, tokenInfo, getSpecScopes(exchange, auditInfo));
                     if(status != null) return status;
                 }
-                // pass through claims through request headers after verification is done.
-                if(config.getPassThroughClaims() != null && config.getPassThroughClaims().size() > 0) {
-                    for(Map.Entry<String, String> entry: config.getPassThroughClaims().entrySet()) {
+                Map<String, String> mappings = config.getPassThroughClaims();
+                if (mappings != null) {
+                    // Clear client values before writing any claims that share a destination header.
+                    mappings.values().forEach(headerMap::remove);
+                    for (Map.Entry<String, String> entry : mappings.entrySet()) {
                         String key = entry.getKey();
                         String header = entry.getValue();
-                        Field field = tokenInfo.getClass().getDeclaredField(key);
-                        field.setAccessible(true);
-                        Object value = field.get(tokenInfo);
-                        if(logger.isTraceEnabled()) logger.trace("pass through header {} with value {}", header, value);
-                        headerMap.put(new HttpString(header), value.toString());
+                        Object value;
+                        try {
+                            Field field = tokenInfo.getClass().getDeclaredField(key);
+                            field.setAccessible(true);
+                            value = field.get(tokenInfo);
+                        } catch (NoSuchFieldException _) {
+                            logger.debug("SWT has no field {} mapped to header {}", key, header);
+                            continue;
+                        }
+                        if (value != null) {
+                            headerMap.put(new HttpString(header), value.toString());
+                        }
                     }
                 }
                 if (logger.isTraceEnabled())
