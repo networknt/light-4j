@@ -11,6 +11,16 @@ import java.util.Map;
 
 public class UnifiedSecurityConfigTest {
     @Test
+    void simpleJwtServiceListIsIndependentOfJwtServiceList() {
+        var policies = UnifiedSecurityConfig.populatePathPrefixAuths(List.of(
+                Map.of("prefix", "/simple", "sjwkServiceIds", List.of("simple")),
+                Map.of("prefix", "/both", "jwkServiceIds", "", "sjwkServiceIds", "  ")));
+        Assertions.assertEquals(List.of("simple"), policies.get(0).getSjwkServiceIds());
+        Assertions.assertTrue(policies.get(1).getJwkServiceIds().isEmpty());
+        Assertions.assertTrue(policies.get(1).getSjwkServiceIds().isEmpty());
+    }
+
+    @Test
     void emptyAnonymousEntriesDoNotOpenProtectedPaths() {
         String name = "unified-security-empty-prefix";
         for (String setting : List.of("", ",/health")) {
