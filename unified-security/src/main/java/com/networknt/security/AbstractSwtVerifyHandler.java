@@ -40,6 +40,22 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
     public static volatile SecurityConfig config;
     public volatile HttpHandler next;
 
+    static SwtVerifier currentVerifier() {
+        SecurityConfig current = SecurityConfig.load();
+        if (config != current || swtVerifier == null) {
+            synchronized (AbstractSwtVerifyHandler.class) {
+                // Re-read after waiting so an older request cannot restore stale settings.
+                current = SecurityConfig.load();
+                if (config != current || swtVerifier == null) {
+                    swtVerifier = new SwtVerifier(current);
+                    // Publish the config only after its verifier was constructed successfully.
+                    config = current;
+                }
+            }
+        }
+        return swtVerifier;
+    }
+
     @Override
     public HttpHandler getNext() {
         return next;
@@ -54,20 +70,13 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
 
     @Override
     public boolean isEnabled() {
+        currentVerifier();
         return config.isEnableVerifySwt();
     }
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
-        SecurityConfig securityConfig = SecurityConfig.load();
-        if (securityConfig != config) {
-            synchronized (AbstractSwtVerifyHandler.class) {
-                if (securityConfig != config) {
-                    config = securityConfig;
-                    swtVerifier = new SwtVerifier(config);
-                }
-            }
-        }
+        currentVerifier();
         if (logger.isDebugEnabled())
             logger.debug("SwtVerifyHandler.handleRequest starts.");
 
@@ -95,6 +104,7 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
 
 
     public Status handleSwt(HttpServerExchange exchange, String reqPath, List<String> jwkServiceIds) throws Exception {
+        SwtVerifier verifier = currentVerifier();
         Map<String, Object> auditInfo = null;
         HeaderMap headerMap = exchange.getRequestHeaders();
         String authorization = headerMap.getFirst(Headers.AUTHORIZATION);
@@ -119,7 +129,7 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                 String swtClientId = headerMap.getFirst(config.getSwtClientIdHeader());
                 String swtClientSecret = headerMap.getFirst(config.getSwtClientSecretHeader());
                 if(logger.isTraceEnabled()) logger.trace("header swtClientId = " + swtClientId + ", header swtClientSecret = " + StringUtils.maskHalfString(swtClientSecret));
-                Result<TokenInfo> tokenInfoResult = swtVerifier.verifySwt(swt, reqPath, jwkServiceIds, swtClientId, swtClientSecret);
+                Result<TokenInfo> tokenInfoResult = verifier.verifySwt(swt, reqPath, jwkServiceIds, swtClientId, swtClientSecret);
                 if(tokenInfoResult.isFailure()) {
                     // return error status to the user.
                     if (logger.isTraceEnabled()) logger.trace("SwtVerifyHandler.handleRequest ends with an error {}", tokenInfoResult.getError());

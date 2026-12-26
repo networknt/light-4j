@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Unified security now applies reloaded JWT, simple JWT and SWT settings on the next request, including changes that enable or disable verification. Paths that skip authentication use the latest skip rules immediately. Key server outages still allow on-demand key retrieval. Protected JWT requests receive HTTP 503 during a rebuild or if verifier construction fails. After a failure the next request retries after 30 seconds, or sooner if the security configuration changes. See [#2902](https://github.com/networknt/light-4j/issues/2902).
+
 ### Upgrading unified security
 
 - Anonymous prefixes now match whole path segments. `/health` allows `/health` and `/health/live`, but `/healthcare` needs its own rule. Blank settings and empty entries such as the first item in `,/health` no longer make every path anonymous. A trailing slash still matches descendants, and `/` still permits every path.
