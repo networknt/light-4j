@@ -754,11 +754,14 @@ public class JwtVerifier extends TokenVerifier {
                 delay = INTERVAL;
             } else {
                 delay = RETRY;
-                if (snapshot != null && (snapshot.keys().getJsonWebKeys().isEmpty() || completedAt - lastSuccess >= MAX_AGE)) {
-                    snapshot = null;
-                }
+                if (!canUseFallback()) snapshot = null;
             }
             return snapshot;
+        }
+
+        private boolean canUseFallback() {
+            return snapshot != null && !snapshot.keys().getJsonWebKeys().isEmpty()
+                    && completedAt - lastSuccess < MAX_AGE;
         }
     }
 
