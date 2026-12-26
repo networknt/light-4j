@@ -19,11 +19,21 @@ package com.networknt.handler;
 import com.networknt.handler.config.PathChain;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.util.DefaultLocale;
 
 import java.util.ArrayList;
 import java.util.List;
 
 public class PathChainTest {
+
+    @Test
+    @DefaultLocale("tr-TR")
+    void acceptsLowercaseOptionsRegardlessOfLocale() {
+        PathChain chain = new PathChain();
+        chain.setPath("/my/path");
+        chain.setMethod("options");
+        chain.validate("unit test config", List.of(chain));
+    }
 
     @Test
     public void validate_Path() {
