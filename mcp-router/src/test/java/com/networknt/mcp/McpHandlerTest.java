@@ -20,6 +20,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xnio.OptionMap;
@@ -413,8 +415,9 @@ public class McpHandlerTest {
         Assertions.assertTrue(exception.getMessage().contains("Cluster service is not available"));
     }
 
-    @Test
-    public void testToolCallResponseFilterForTextContent() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"GET", "get", "GeT"})
+    public void testToolCallResponseFilterForTextContent(String method) throws Exception {
         McpTool tool = new McpTool() {
             @Override
             public String getName() { return "textFilterTool"; }
@@ -431,7 +434,7 @@ public class McpHandlerTest {
         };
         McpToolRegistry.registerTool(tool);
         testRuleExecutor.setEndpointRules(Map.of(
-                "/v1/accounts@get",
+                "/v1/accounts@" + method,
                 Map.of("res-fil", List.of("filterText"))));
 
         final Http2Client client = Http2Client.getInstance();

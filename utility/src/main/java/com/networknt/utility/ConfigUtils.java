@@ -4,6 +4,7 @@ import com.networknt.utility.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.ref.WeakReference;
 import java.util.*;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
@@ -20,8 +21,24 @@ public class ConfigUtils {
     /** Internal key format */
     protected static final String INTERNAL_KEY_FORMAT = "%s %s";
 
+    // Report all malformed keys together without retaining a retired rule configuration.
+    private static volatile WeakReference<Map<String, Object>> reportedRules = new WeakReference<>(null);
+
+    private static synchronized void reportMissingMethods(Map<String, Object> mapping) {
+        if (reportedRules.refersTo(mapping)) {
+            return;
+        }
+        for (String key : mapping.keySet()) {
+            String trimmed = StringUtils.trimToEmpty(key);
+            if (!trimmed.contains(DELIMITOR) || trimmed.endsWith(DELIMITOR)) {
+                logger.error("Ignoring endpoint rule '{}' without a method. Expected path@method", key);
+            }
+        }
+        reportedRules = new WeakReference<>(mapping);
+    }
+
     /**
-     * Finds a service entry in a mapping.
+     * Finds the first matching path segment prefix and case-insensitive HTTP method.
      * @param method HTTP method
      * @param searchKey search key
      * @param mapping mapping map
@@ -30,27 +47,25 @@ public class ConfigUtils {
     public static String findServiceEntry(String method, String searchKey, Map<String, Object> mapping) {
         if(logger.isDebugEnabled()) logger.debug("findServiceEntry for " + searchKey + " and method: " + method);
         if(logger.isDebugEnabled()) logger.debug("mapping size: " + mapping.size());
-        String result = null;
-        for (Map.Entry<String, Object> entry : mapping.entrySet()) {
-        	String[] tokens = StringUtils.trimToEmpty(entry.getKey()).split(DELIMITOR);
-            String ConfigPrefix = tokens[0];
-            String ConfigMethod = tokens[1];
-            if(logger.isDebugEnabled()) logger.debug("prefix: " + ConfigPrefix);
-            if(logger.isDebugEnabled()) logger.debug("method: " + ConfigMethod);
-            if(searchKey.startsWith(ConfigPrefix)) {
-                if((searchKey.length() == ConfigPrefix.length() || searchKey.charAt(ConfigPrefix.length()) == '/')
-                		&& method.equals(ConfigMethod)) {
-                    result = entry.getKey();
-                    break;
+        for (String key : mapping.keySet()) {
+            String trimmed = StringUtils.trimToEmpty(key);
+            int separator = trimmed.lastIndexOf(DELIMITOR);
+            if (separator < 0 || separator == trimmed.length() - 1) {
+                if (!reportedRules.refersTo(mapping)) {
+                    reportMissingMethods(mapping);
                 }
+                continue;
+            }
+            String prefix = trimmed.substring(0, separator);
+            if (searchKey.startsWith(prefix)
+                    && (searchKey.length() == prefix.length() || searchKey.charAt(prefix.length()) == '/')
+                    && method.equalsIgnoreCase(trimmed.substring(separator + 1))) {
+                logger.debug("Matched service entry {}", key);
+                return key;
             }
         }
-        if(result == null) {
-            if(logger.isDebugEnabled()) logger.debug("serviceEntry not found!");
-        } else {
-            if(logger.isDebugEnabled()) logger.debug("prefix = " + result);
-        }
-        return result;
+        logger.debug("serviceEntry not found!");
+        return null;
     }
 
     /**
