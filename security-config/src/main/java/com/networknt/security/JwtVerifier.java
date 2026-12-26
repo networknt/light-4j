@@ -118,7 +118,7 @@ public class JwtVerifier extends TokenVerifier {
         if(logger.isTraceEnabled())
             logger.trace("keyResolver = {} bootstrapFromKeyService = {}", keyResolver, bootstrapFromKeyService);
         if (JWT_KEY_RESOLVER_JWKS.equals(keyResolver) && bootstrapFromKeyService) {
-            boolean loaded = getJsonWebKeyMap();
+            boolean loaded = getJsonWebKeyMap(cacheManager);
             if (requireBootstrapSuccess && !loaded) {
                 throw new IllegalStateException("JWT key bootstrap failed");
             }
@@ -597,12 +597,12 @@ public class JwtVerifier extends TokenVerifier {
     }
 
     /** Bootstrap all configured JWK servers, keeping each service's cache keys separate. */
-    private boolean getJsonWebKeyMap() {
+    private static boolean getJsonWebKeyMap(CacheManager cacheManager) {
         ClientConfig client = ClientConfig.get();
         OAuthTokenKeyConfig keys = client.getOAuth().getToken().getKey();
         if (!client.getOAuth().isMultipleAuthServers()) {
             audience = keys.getAudience();
-            return loadKeySet(null, null);
+            return loadKeySet(null, null, cacheManager);
         }
 
         Map<String, AuthServerConfig> servers = keys.getServiceIdAuthServers();
@@ -618,12 +618,12 @@ public class JwtVerifier extends TokenVerifier {
             if (server.getClientId() != null && server.getClientSecret() != null) continue;
             String serviceId = entry.getKey();
             if (server.getAudience() != null) audienceMap.put(serviceId, server.getAudience());
-            if (!loadKeySet(serviceId, server)) loaded = false;
+            if (!loadKeySet(serviceId, server, cacheManager)) loaded = false;
         }
         return loaded;
     }
 
-    private boolean loadKeySet(String serviceId, AuthServerConfig server) {
+    private static boolean loadKeySet(String serviceId, AuthServerConfig server, CacheManager cacheManager) {
         TokenKeyRequest request = new TokenKeyRequest(null, true, server);
         try {
             JsonWebKeySet keySet = new JsonWebKeySet(OauthHelper.getKey(request));
