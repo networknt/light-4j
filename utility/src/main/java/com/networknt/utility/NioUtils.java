@@ -58,7 +58,7 @@ public class NioUtils {
 
         // convert the filename to a URI
         final Path path = Paths.get(zipFilename).toAbsolutePath();
-        if(path.getParent() != null && Files.notExists(path.getParent())) {
+        if(create && path.getParent() != null && Files.notExists(path.getParent())) {
             Files.createDirectories(path.getParent());
         }
         final URI uri = URI.create("jar:" + path.toUri().toASCIIString().replace("!", "%21"));
@@ -81,13 +81,12 @@ public class NioUtils {
             throws IOException{
 
         final Path destDir = Paths.get(destDirname);
-        //if the destination doesn't exist, create it
-        if(Files.notExists(destDir)){
-            if(logger.isDebugEnabled()) logger.debug(destDir + " does not exist. Creating...");
-            Files.createDirectories(destDir);
-        }
-
         try (FileSystem zipFileSystem = createZipFileSystem(zipFilename, false)){
+            //if the destination doesn't exist, create it
+            if(Files.notExists(destDir)){
+                if(logger.isDebugEnabled()) logger.debug(destDir + " does not exist. Creating...");
+                Files.createDirectories(destDir);
+            }
             final Path root = zipFileSystem.getPath("/");
 
             //walk the zip file tree and copy files to the destination
@@ -97,7 +96,7 @@ public class NioUtils {
                                                  BasicFileAttributes attrs) throws IOException {
                     final Path destFile = Paths.get(destDir.toString(),
                             file.toString());
-                    if(logger.isDebugEnabled()) logger.debug("Extracting file %s to %s", file, destFile);
+                    if(logger.isDebugEnabled()) logger.debug("Extracting file {} to {}", file, destFile);
                     Files.copy(file, destFile, StandardCopyOption.REPLACE_EXISTING);
                     return FileVisitResult.CONTINUE;
                 }
@@ -108,7 +107,7 @@ public class NioUtils {
                     final Path dirToCreate = Paths.get(destDir.toString(),
                             dir.toString());
                     if(Files.notExists(dirToCreate)){
-                        if(logger.isDebugEnabled()) logger.debug("Creating directory %s", dirToCreate);
+                        if(logger.isDebugEnabled()) logger.debug("Creating directory {}", dirToCreate);
                         Files.createDirectory(dirToCreate);
                     }
                     return FileVisitResult.CONTINUE;
@@ -140,7 +139,7 @@ public class NioUtils {
                             src.toString());
                     final Path parent = dest.getParent();
                     if(Files.notExists(parent)){
-                        if(logger.isDebugEnabled()) logger.debug("Creating directory %s", parent);
+                        if(logger.isDebugEnabled()) logger.debug("Creating directory {}", parent);
                         Files.createDirectories(parent);
                     }
                     Files.copy(src, dest, StandardCopyOption.REPLACE_EXISTING);
@@ -163,7 +162,7 @@ public class NioUtils {
                             final Path dirToCreate = zipFileSystem.getPath(root.toString(),
                                     dir.toString());
                             if(Files.notExists(dirToCreate)){
-                                if(logger.isDebugEnabled()) logger.debug("Creating directory %s\n", dirToCreate);
+                                if(logger.isDebugEnabled()) logger.debug("Creating directory {}", dirToCreate);
                                 Files.createDirectories(dirToCreate);
                             }
                             return FileVisitResult.CONTINUE;
@@ -181,7 +180,7 @@ public class NioUtils {
      */
     public static void list(String zipFilename) throws IOException{
 
-        if(logger.isDebugEnabled()) logger.debug("Listing Archive:  %s",zipFilename);
+        if(logger.isDebugEnabled()) logger.debug("Listing Archive:  {}",zipFilename);
         //create the file system
         try (FileSystem zipFileSystem = createZipFileSystem(zipFilename, false)) {
 
@@ -214,7 +213,7 @@ public class NioUtils {
                     final String modTime= df.format(new Date(
                             Files.getLastModifiedTime(file).toMillis()));
                     if(logger.isDebugEnabled()) {
-                        logger.debug("%d  %s  %s",
+                        logger.debug("{}  {}  {}",
                                 Files.size(file),
                                 modTime,
                                 file);
@@ -228,21 +227,31 @@ public class NioUtils {
      * Delele old files
      *
      * @param dirPath path of the filesystem
-     * @param olderThanMinute the minutes that defines older files
+     * @param olderThanMinute the minutes that defines older files; negative values are ignored
      */
     public static void deleteOldFiles(String dirPath, int olderThanMinute)  {
 
+        if (olderThanMinute < 0) {
+            logger.warn("Ignoring negative file retention period: {} minutes", olderThanMinute);
+            return;
+        }
         File folder = new File(dirPath);
-        if (folder.exists()) {
+        if (folder.isDirectory()) {
             File[] listFiles = folder.listFiles();
-            long eligibleForDeletion = System.currentTimeMillis() - (olderThanMinute * 60 * 1000L);
+            if (listFiles == null) {
+                logger.warn("Unable to list directory {}", dirPath);
+                return;
+            }
+            long eligibleForDeletion = System.currentTimeMillis() - (olderThanMinute * 60_000L);
             for (File listFile: listFiles) {
                 if (listFile.lastModified() < eligibleForDeletion) {
                     if (!listFile.delete()) {
-                        logger.error("Unable to delete file %s", listFile);
+                        logger.error("Unable to delete file {}", listFile);
                     }
                 }
             }
+        } else if (folder.exists()) {
+            logger.warn("Not a directory: {}", dirPath);
         }
     }
 
@@ -270,8 +279,8 @@ public class NioUtils {
      */
     public static ByteBuffer toByteBuffer(File file) {
         ByteBuffer buffer = ByteBuffer.allocateDirect((int) file.length());
-        try {
-            buffer.put(toByteArray(new FileInputStream(file)));
+        try (InputStream is = new FileInputStream(file)) {
+            buffer.put(toByteArray(is));
         } catch (IOException e) {
             logger.error("Failed to write file to byte array: " + e.getMessage());
         }
@@ -290,9 +299,12 @@ public class NioUtils {
         try{
             //create a temp file
             File temp = File.createTempFile("A0393939", ".tmp");
-            //Get tempropary file path
-            String absolutePath = temp.getAbsolutePath();
-            tempDir = absolutePath.substring(0,absolutePath.lastIndexOf(File.separator));
+            try {
+                String absolutePath = temp.getAbsolutePath();
+                tempDir = absolutePath.substring(0,absolutePath.lastIndexOf(File.separator));
+            } finally {
+                Files.deleteIfExists(temp.toPath());
+            }
         }catch(IOException e){}
         return tempDir;
     }
