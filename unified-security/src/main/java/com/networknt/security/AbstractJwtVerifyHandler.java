@@ -41,18 +41,26 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
 
     public volatile HttpHandler next;
 
-    @Override
-    @SuppressWarnings("unchecked")
-    public void handleRequest(final HttpServerExchange exchange) throws Exception {
-        SecurityConfig securityConfig = SecurityConfig.load();
-        if (securityConfig != config) {
+    static JwtVerifier currentVerifier() {
+        SecurityConfig current = SecurityConfig.load();
+        if (config != current || jwtVerifier == null) {
             synchronized (AbstractJwtVerifyHandler.class) {
-                if (securityConfig != config) {
-                    config = securityConfig;
-                    jwtVerifier = new JwtVerifier(config);
+                // Re-read after waiting so an older request cannot restore stale settings.
+                current = SecurityConfig.load();
+                if (config != current || jwtVerifier == null) {
+                    jwtVerifier = new JwtVerifier(current);
+                    // Publish the config only after its verifier was constructed successfully.
+                    config = current;
                 }
             }
         }
+        return jwtVerifier;
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public void handleRequest(final HttpServerExchange exchange) throws Exception {
+        currentVerifier();
         if (logger.isDebugEnabled())
             logger.debug("JwtVerifyHandler.handleRequest starts.");
 
@@ -84,6 +92,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
      * @throws Exception exception.
      */
     public Status handleJwt(HttpServerExchange exchange, String pathPrefix, String reqPath, List<String> jwkServiceIds) throws Exception {
+        JwtVerifier verifier = currentVerifier();
         Map<String, Object> auditInfo = null;
         HeaderMap headerMap = exchange.getRequestHeaders();
         String authorization = headerMap.getFirst(Headers.AUTHORIZATION);
@@ -113,7 +122,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
 
                 try {
 
-                    JwtClaims claims = jwtVerifier.verifyJwt(jwt, ignoreExpiry, true, pathPrefix, reqPath, jwkServiceIds);
+                    JwtClaims claims = verifier.verifyJwt(jwt, ignoreExpiry, true, pathPrefix, reqPath, jwkServiceIds);
 
                     if (logger.isTraceEnabled())
                         logger.trace("claims = " + claims.toJson());
@@ -425,6 +434,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
 
     @Override
     public boolean isEnabled() {
+        currentVerifier();
         return config.isEnableVerifyJwt();
     }
 
