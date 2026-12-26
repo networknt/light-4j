@@ -25,7 +25,6 @@ import com.networknt.client.oauth.SignKeyRequest;
 import com.networknt.client.oauth.TokenKeyRequest;
 import com.networknt.config.Config;
 import com.networknt.config.ConfigException;
-import com.networknt.config.JsonMapper;
 import com.networknt.exception.ClientException;
 import com.networknt.exception.ExpiredTokenException;
 import com.networknt.status.Status;
@@ -56,6 +55,7 @@ import java.security.cert.X509Certificate;
 import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -99,8 +99,16 @@ public class JwtVerifier extends TokenVerifier {
     static List<String> fingerPrints;
 
     final SecurityConfig settings;
+    private final LongSupplier nanoTime;
+    // Key by configured server, never by a token's kid. Reloaded configurations can be collected.
+    private final Map<Object, JwkRefresh> jwkRefreshes = Collections.synchronizedMap(new WeakHashMap<>());
 
     public JwtVerifier(SecurityConfig cfg) {
+        this(cfg, System::nanoTime);
+    }
+
+    JwtVerifier(SecurityConfig cfg, LongSupplier nanoTime) {
+        this.nanoTime = nanoTime;
         settings = cfg;
         config = cfg;
         this.secondsOfAllowedClockSkew = config.getClockSkewInSeconds();
@@ -701,36 +709,36 @@ public class JwtVerifier extends TokenVerifier {
     }
 
 
-    private JsonWebKey retrieveJwk(String kid, AuthServerConfig config) {
-        // get the jwk with the kid and config map.
-        if (logger.isTraceEnabled() && config != null)
-            logger.trace("multiple oauth config based on path = {}", JsonMapper.toJson(config));
-        // config is not null if isMultipleAuthServers is true. If it is null, then the key section is used from the client.yml
-        TokenKeyRequest keyRequest = new TokenKeyRequest(kid, true, config);
+    private JsonWebKey retrieveJwk(String kid, AuthServerConfig server) {
+        Object source = server != null ? server : ClientConfig.get().getOAuth().getToken().getKey();
+        JwkRefresh refresh = jwkRefreshes.computeIfAbsent(source, ignored -> new JwkRefresh());
+        JsonWebKeySet keys = refresh.get(server, nanoTime);
+        if (keys == null) return null;
+        JsonWebKey signingKey = keys.findJsonWebKey(kid, null, SIG, null);
+        return signingKey != null ? signingKey : keys.findJsonWebKey(kid, null, null, null);
+    }
 
-        String key = null;
-        try {
-            if (logger.isDebugEnabled())
-                logger.debug("Getting Json Web Key list from {}", keyRequest.getServerUrl());
+    private static final class JwkRefresh {
+        private static final long INTERVAL = TimeUnit.SECONDS.toNanos(5);
+        private long completedAt;
+        private boolean attempted;
+        private JsonWebKeySet keys;
 
-            key = OauthHelper.getKey(keyRequest);
+        // Only requests to this server share the wait. A failed fetch also starts the retry interval.
+        synchronized JsonWebKeySet get(AuthServerConfig server, LongSupplier nanoTime) {
+            if (attempted && nanoTime.getAsLong() - completedAt < INTERVAL) return keys;
 
-            if (logger.isDebugEnabled())
-                logger.debug("Got Json Web Key {} from {} with path {}", key, keyRequest.getServerUrl(), keyRequest.getUri());
-            JsonWebKeySet jsonWebKeySet = new JsonWebKeySet(key);
-            JsonWebKey jwk = jsonWebKeySet.findJsonWebKey(kid, null, SIG, null);
-            if (jwk == null) {
-                jwk = jsonWebKeySet.findJsonWebKey(kid, null, null, null);
+            TokenKeyRequest request = new TokenKeyRequest(null, true, server);
+            try {
+                keys = new JsonWebKeySet(OauthHelper.getKey(request));
+            } catch (JoseException | ClientException e) {
+                keys = null;
+                logger.error("Failed to refresh JWK set ({}): {}", new Status(GET_KEY_ERROR), e.getClass().getSimpleName());
             }
-            return jwk;
-        } catch (JoseException ce) {
-            if (logger.isErrorEnabled())
-                logger.error("Failed to get JWK. - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
-        } catch (ClientException ce) {
-            if (logger.isErrorEnabled())
-                logger.error("Failed to get key - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
+            completedAt = nanoTime.getAsLong();
+            attempted = true;
+            return keys;
         }
-        return null;
     }
 
     /**

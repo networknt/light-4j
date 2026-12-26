@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- JWT verification limits on-demand JWK set refreshes to one per configured server per verifier every five seconds, including failed attempts. Keys in the latest response are immediately usable. A newly published key may take up to five seconds to be discovered. See [http-client #75](https://github.com/networknt/http-client/issues/75).
+
 - SWT introspection now applies client credentials from headers only to the current request. Concurrent and subsequent requests keep their own credentials. See [#2914](https://github.com/networknt/light-4j/issues/2914).
 
 - Unified security now applies reloaded JWT, simple JWT and SWT settings on the next request, including changes that enable or disable verification. Paths that skip authentication use the latest skip rules immediately. Key server outages still allow on-demand key retrieval. Protected JWT requests receive HTTP 503 during a rebuild or if verifier construction fails. After a failure the next request retries after 30 seconds, or sooner if the security configuration changes. See [#2902](https://github.com/networknt/light-4j/issues/2902).
