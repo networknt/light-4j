@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 
 /**
  * This is common part the simple web token verification class. It will be called by the UnifiedSecurityHandler
@@ -93,6 +94,25 @@ public class SwtVerifier extends TokenVerifier {
         return serviceId;
     }
 
+    private static String safeOAuthError(String error) {
+        return switch (error) {
+            case "invalid_client", "invalid_request", "invalid_token", "unauthorized_client",
+                 "invalid_grant", "unsupported_grant_type", "invalid_scope", "insufficient_scope",
+                 "server_error", "temporarily_unavailable", "unsupported_token_type" -> error;
+            default -> "unrecognized error";
+        };
+    }
+
+    private static String exceptionTypes(Throwable error) {
+        StringJoiner types = new StringJoiner(" > ");
+        // Bound traversal even if an exception has a cyclic cause chain.
+        for (int depth = 0; error != null && depth < 8; depth++) {
+            types.add(error.getClass().getSimpleName());
+            error = error.getCause();
+        }
+        return types.toString();
+    }
+
     private Result<TokenInfo> inspectToken(String swt, AuthServerConfig authServerConfig,
                                            String clientId, String clientSecret) {
         TokenIntrospectionRequest introspectionRequest = new TokenIntrospectionRequest(swt, authServerConfig);
@@ -109,26 +129,31 @@ public class SwtVerifier extends TokenVerifier {
             Result<String> result = OauthHelper.getIntrospection(swt, introspectionRequest);
 
             if (logger.isTraceEnabled())
-                logger.trace("Got token info response body {} from {}", result.getResult(), introspectionRequest.getServerUrl());
+                logger.trace("Received token introspection response from {}", introspectionRequest.getServerUrl());
             // only active is true will be converted to TokenInfo. Other responses will be converted to failure status.
             if(result.isFailure()) {
                 return Failure.of(result.getError());
             } else {
                 TokenInfo tokenInfo = JsonMapper.fromJson(result.getResult(), TokenInfo.class);
                 if(tokenInfo.getError() != null) {
-                    // error response from the introspection endpoint. .
-                    return Failure.of(new Status(TOKEN_INFO_ERROR, tokenInfo.getError(), tokenInfo.getErrorDescription()));
+                    // An endpoint can echo the submitted token in either error field.
+                    logger.error("Token introspection rejected by {}: {}", introspectionRequest.getServerUrl(),
+                            safeOAuthError(tokenInfo.getError()));
+                    return Failure.of(new Status(TOKEN_INFO_ERROR));
                 } else if(!tokenInfo.isActive()){
                     // token expired already.
-                    return Failure.of(new Status(INTROSPECTED_TOKEN_EXPIRED, swt));
+                    return Failure.of(new Status(INTROSPECTED_TOKEN_EXPIRED));
                 } else {
                     // token is active and need to return the token info.
                     return Success.of(tokenInfo);
                 }
             }
         } catch (Exception e) {
-            logger.error("Failed to get token info - {} - {}", new Status(OAUTH_INTROSPECTION_ERROR, introspectionRequest.getServerUrl(), swt), e.getMessage(), e);
-            return Failure.of(new Status(OAUTH_INTROSPECTION_ERROR, introspectionRequest.getServerUrl(), swt));
+            // Exception messages and causes can contain the raw response.
+            Status status = new Status(OAUTH_INTROSPECTION_ERROR);
+            logger.error("Failed to get token info from {}: {} ({})", introspectionRequest.getServerUrl(),
+                    status, exceptionTypes(e));
+            return Failure.of(status);
         }
     }
 
