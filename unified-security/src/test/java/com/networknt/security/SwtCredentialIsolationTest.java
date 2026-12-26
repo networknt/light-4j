@@ -153,8 +153,9 @@ class SwtCredentialIsolationTest {
     @ValueSource(strings = {"orders-auth", "inactive-auth"})
     void unknownSecondIdPreventsAllIntrospection(String first) {
         configureClient(true);
+        var services = List.of(first, "missing-auth");
         ConfigException failure = assertThrows(ConfigException.class, () ->
-                verifier.verifySwt("unknown", "/orders/1", List.of(first, "missing-auth"), null, null));
+                verifier.verifySwt("unknown", "/orders/1", services, null, null));
         assertTrue(failure.getMessage().contains("missing-auth"));
         assertTrue(calls.isEmpty());
     }
