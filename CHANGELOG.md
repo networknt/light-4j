@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Cached JWT claims and JWKs are used only by the verifier and client configuration that stored them, so a reload of `security.yml` or `client.yml` verifies tokens again and fetches keys again. With multiple OAuth servers, cached claims are reused only for the same service ID list. Keys in the `jwt` and `jwk` caches have a new format. See [#2921](https://github.com/networknt/light-4j/issues/2921) and [#2933](https://github.com/networknt/light-4j/issues/2933).
+
 - With multiple OAuth servers, JWT and simple JWT verification validate every configured service ID before using cached claims or fetching keys. Empty service lists use the request path. YAML `sjwkServiceIds` lists work independently of `jwkServiceIds`. See [#2925](https://github.com/networknt/light-4j/issues/2925) and [#2927](https://github.com/networknt/light-4j/issues/2927).
 
 - With multiple OAuth servers, JWT claims are cached only when the policy specifies both a path prefix and a non-empty service ID list. Requests that select a server by path verify against that server on each request.
