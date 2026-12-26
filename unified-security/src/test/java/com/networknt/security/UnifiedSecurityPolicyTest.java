@@ -1,0 +1,196 @@
+package com.networknt.security;
+
+import com.networknt.apikey.ApiKeyHandler;
+import com.networknt.basicauth.BasicAuthHandler;
+import com.networknt.config.Config;
+import com.networknt.handler.Handler;
+import com.networknt.status.Status;
+import io.undertow.server.HttpHandler;
+import io.undertow.server.HttpServerExchange;
+import io.undertow.util.Headers;
+import io.undertow.util.HttpString;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Isolated
+class UnifiedSecurityPolicyTest {
+    private static final String BASIC = "Basic dGVzdDpmaXh0dXJl";
+    private static final String JWT = "Bearer eyJ.fixture.token";
+    private static final String SWT = "Bearer opaque-fixture";
+    private final Map<String, HttpHandler> handlers = Handler.getHandlers();
+    private final Map<String, HttpHandler> saved = new HashMap<>(handlers);
+    private final UnifiedSecurityHandler unified = new UnifiedSecurityHandler();
+    private String verifiedBy;
+
+    @BeforeEach
+    void configure() {
+        Config config = Config.getInstance();
+        config.clearConfigCache(UnifiedSecurityConfig.CONFIG_NAME);
+        config.putInConfigCache(UnifiedSecurityConfig.CONFIG_NAME, Map.of(
+                "enabled", true, "anonymousPrefixes", List.of("/jwt/public"),
+                "pathPrefixAuths", List.of(
+                        Map.of("prefix", "/jwt", "jwt", true),
+                        Map.of("prefix", "/sjwt", "sjwt", true),
+                        Map.of("prefix", "/swt", "swt", true),
+                        Map.of("prefix", "/basic", "basic", true),
+                        Map.of("prefix", "/apikey", "apikey", true),
+                        Map.of("prefix", "/empty"))));
+        register(true);
+    }
+
+    private void register(boolean enabled) {
+        Config config = Config.getInstance();
+        config.clearConfigCache("policy-basic");
+        config.clearConfigCache("policy-apikey");
+        config.putInConfigCache("policy-basic", Map.of("enabled", enabled, "users", List.of(
+                Map.of("username", "test", "password", "fixture", "paths", List.of("/")))));
+        config.putInConfigCache("policy-apikey", Map.of("enabled", enabled, "hashEnabled", false,
+                "pathPrefixAuths", List.of(Map.of("pathPrefix", "/apikey", "headerName", "X-Key", "apiKey", "fixture"))));
+        handlers.put("basic", new BasicAuthHandler("policy-basic"));
+        handlers.put("apikey", new ApiKeyHandler("policy-apikey"));
+        for (String alias : List.of("jwt", "sjwt")) {
+            handlers.put(alias, new AbstractJwtVerifyHandler() {
+                public boolean isEnabled() { return enabled; }
+                public boolean isSkipAuth(HttpServerExchange exchange) { return false; }
+                public Status handleJwt(HttpServerExchange exchange, String prefix, String path, List<String> ids) {
+                    assertEquals(JWT, exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION));
+                    verifiedBy = alias;
+                    return null;
+                }
+            });
+        }
+        handlers.put("swt", new AbstractSwtVerifyHandler() {
+            public boolean isEnabled() { return enabled; }
+            public List<String> getSpecScopes(HttpServerExchange exchange, Map<String, Object> audit) { return List.of(); }
+            public Status handleSwt(HttpServerExchange exchange, String path, List<String> ids) {
+                assertEquals(SWT, exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION));
+                verifiedBy = "swt";
+                return null;
+            }
+        });
+    }
+
+    @AfterEach
+    void restore() {
+        handlers.clear();
+        handlers.putAll(saved);
+        for (String name : List.of(UnifiedSecurityConfig.CONFIG_NAME, "policy-basic", "policy-apikey")) {
+            Config.getInstance().clearConfigCache(name);
+        }
+    }
+
+    private HttpServerExchange request(String path, String authorization) {
+        var exchange = new HttpServerExchange(null);
+        exchange.setRequestPath("/" + path);
+        if (authorization != null) exchange.getRequestHeaders().put(Headers.AUTHORIZATION, authorization);
+        if (path.equals("apikey")) exchange.getRequestHeaders().put(new HttpString("X-Key"), "fixture");
+        return exchange;
+    }
+
+    private String credentials(String path) {
+        return switch (path) {
+            case "basic" -> BASIC;
+            case "jwt", "sjwt" -> JWT;
+            case "swt" -> SWT;
+            default -> null;
+        };
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"enabled", "disabled", "missing"})
+    void rejectsBasicBeforeHandlerLookup(String registration) throws Exception {
+        if (registration.equals("disabled")) register(false);
+        if (registration.equals("missing")) handlers.remove("basic");
+        Status result = unified.verifyUnifiedSecurity(request("jwt", BASIC));
+        assertNotNull(result);
+        assertEquals("ERR12003", result.getCode());
+        assertFalse(result.toString().contains(BASIC));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {JWT, SWT})
+    void rejectsBearerOnBasicOnlyPath(String header) throws Exception {
+        Status result = unified.verifyUnifiedSecurity(request("basic", header));
+        assertNotNull(result);
+        assertEquals("ERR12003", result.getCode());
+        assertFalse(result.toString().contains(header));
+        assertNull(verifiedBy);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"basic", "jwt", "sjwt", "swt", "apikey"})
+    void rejectsDisabledHandler(String alias) throws Exception {
+        register(false);
+        Status result = unified.verifyUnifiedSecurity(request(alias, credentials(alias)));
+        assertNotNull(result);
+        assertEquals("ERR10065", result.getCode());
+        assertNull(verifiedBy);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"basic", "jwt", "sjwt", "swt", "apikey", "jwt/public"})
+    void allowsConfiguredAuthenticationAndAnonymousPaths(String path) throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        unified.setNext(exchange -> calls.incrementAndGet());
+        unified.handleRequest(request(path, credentials(path)));
+        assertEquals(1, calls.get());
+        if (List.of("jwt", "sjwt", "swt").contains(path)) assertEquals(path, verifiedBy);
+    }
+
+    @Test
+    void explicitBasicRejectionCannotBecomeSuccess() throws Exception {
+        handlers.put("basic", new BasicAuthHandler("policy-basic") {
+            @Override
+            public boolean handleBasicAuth(HttpServerExchange exchange, String path, String auth) {
+                return false;
+            }
+        });
+        assertEquals(401, unified.verifyUnifiedSecurity(request("basic", BASIC)).getStatusCode());
+    }
+
+    @Test
+    void explicitApiKeyRejectionCannotBecomeSuccess() throws Exception {
+        handlers.put("apikey", new ApiKeyHandler("policy-apikey") {
+            @Override
+            public boolean handleApiKey(HttpServerExchange exchange, String path) {
+                return false;
+            }
+        });
+        assertEquals("ERR10075", unified.verifyUnifiedSecurity(request("apikey", null)).getCode());
+    }
+
+    @Test
+    void rejectsJwtOnSwtOnlyPath() throws Exception {
+        assertEquals("ERR12003", unified.verifyUnifiedSecurity(request("swt", JWT)).getCode());
+        assertNull(verifiedBy);
+    }
+
+    @Test
+    void missingCredentialsPreserveBasicChallenge() throws Exception {
+        var exchange = request("basic", null);
+        assertEquals("ERR10002", unified.verifyUnifiedSecurity(exchange).getCode());
+        assertEquals("Basic realm=\"Default Realm\"", exchange.getResponseHeaders().getFirst(Headers.WWW_AUTHENTICATE));
+    }
+
+    @Test
+    void missingRequiredHandlerIsAnError() throws Exception {
+        handlers.remove("jwt");
+        assertEquals("ERR11200", unified.verifyUnifiedSecurity(request("jwt", JWT)).getCode());
+    }
+
+    @Test
+    void emptyPolicyIsNotAnonymous() throws Exception {
+        assertEquals("ERR10078", unified.verifyUnifiedSecurity(request("empty", null)).getCode());
+    }
+}

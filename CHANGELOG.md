@@ -1,5 +1,11 @@
 # Change Log
 
+## Unreleased
+
+### Upgrading unified security
+
+Check each protected prefix in `unified-security.yml`. Register the required handlers in `handler.yml` and enable them in their own configurations. Unified security now rejects disallowed schemes, disabled handlers (`ERR10065`), and prefixes without an authentication method. Valid HMAC-only prefixes continue to work. Use `anonymousPrefixes` for intentionally public paths. See [#2898](https://github.com/networknt/light-4j/issues/2898).
+
 ## [2.5.1](https://github.com/networknt/light-4j/tree/2.5.1) (2026-11-21)
 
 **Commits:**
