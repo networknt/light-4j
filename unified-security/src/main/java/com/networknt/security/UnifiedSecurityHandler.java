@@ -2,7 +2,6 @@ package com.networknt.security;
 
 import com.networknt.apikey.ApiKeyHandler;
 import com.networknt.basicauth.BasicAuthHandler;
-import com.networknt.config.Config;
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
 import com.networknt.hmac.HmacAttachments;
@@ -16,8 +15,6 @@ import io.undertow.util.Headers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.Map;
-
 /**
  * This is a security handler that combines Anonymous, ApiKey, Basic and OAuth together to avoid all of them
  * to be wired in the request/response chain and skip some of them based on the request path. It allows one
@@ -30,6 +27,9 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
     static final Logger logger = LoggerFactory.getLogger(UnifiedSecurityHandler.class);
     static final String BEARER_PREFIX = "BEARER";
     static final String BASIC_PREFIX = "BASIC";
+    static final String BASIC = "basic";
+    static final String HANDLER_DISABLED = "ERR10065";
+    static final String API_KEY_MISMATCH = "ERR10075";
     static final String API_KEY = "apikey";
     static final String JWT = "jwt";
     static final String SWT = "swt";
@@ -63,6 +63,8 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
             }
         }
         Status status = verifyUnifiedSecurity(exchange);
+        // Basic and API key handlers may already have sent their own rejection.
+        if (exchange.isResponseStarted() || exchange.isComplete()) return;
         if (status != null) {
             if (logger.isDebugEnabled())
                 logger.debug("UnifiedSecurityHandler.handleRequest ends with an error.");
@@ -83,253 +85,97 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
      */
     public Status verifyUnifiedSecurity(HttpServerExchange exchange) throws Exception {
         UnifiedSecurityConfig config = UnifiedSecurityConfig.load();
-        String reqPath = exchange.getRequestPath();
-        // check if the path prefix is in the anonymousPrefixes list. If yes, skip all other check and goes to next handler.
-        if (config.getAnonymousPrefixes() != null && config.getAnonymousPrefixes().stream().anyMatch(reqPath::startsWith)) {
-            if(logger.isTraceEnabled())
-                logger.trace("Skip request path base on anonymousPrefixes for " + reqPath);
+        String path = exchange.getRequestPath();
+        if (config.getAnonymousPrefixes() != null && config.getAnonymousPrefixes().stream().anyMatch(path::startsWith)) {
             return null;
         }
-        if(config.getPathPrefixAuths() != null) {
-            boolean found = false;
-            // iterate each entry to check enabled security methods.
-            for(UnifiedPathPrefixAuth pathPrefixAuth: config.getPathPrefixAuths()) {
-                if(logger.isTraceEnabled())
-                    logger.trace("Check with requestPath = {} prefix = {}", reqPath, pathPrefixAuth.getPrefix());
-                if(reqPath.startsWith(pathPrefixAuth.getPrefix())) {
-                    found = true;
-                    if(logger.isTraceEnabled())
-                        logger.trace("Found with requestPath = {} prefix = {}", reqPath, pathPrefixAuth.getPrefix());
-                    if (pathPrefixAuth.getHmacProfile() != null) {
-                        HmacAuthenticationEvidence evidence = exchange.getAttachment(HmacAttachments.AUTHENTICATION_EVIDENCE);
-                        if (evidence == null || !evidence.matches(pathPrefixAuth.getPrefix(),
-                                pathPrefixAuth.getHmacProfile(), reqPath)) {
-                            logger.error("Required HMAC evidence is missing or mismatched for profile={} prefix={}",
-                                    pathPrefixAuth.getHmacProfile(), pathPrefixAuth.getPrefix());
-                            return new Status(HMAC_UNAVAILABLE);
-                        }
-                    }
-                    // check jwt and basic first with authorization header, then check the apikey if it is enabled.
-                    if(pathPrefixAuth.isBasic() || pathPrefixAuth.isJwt() || pathPrefixAuth.isSwt() || pathPrefixAuth.isSjwt()) {
-                        String authorization = exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION);
-                        if(authorization == null) {
-                            logger.error("Basic or JWT or SWT or SJWT is enabled and authorization header is missing.");
-                            // set the WWW-Authenticate header to Basic realm="realm"
-                            if(pathPrefixAuth.isBasic()) {
-                                if(logger.isTraceEnabled()) logger.trace("Basic is enabled and set WWW-Authenticate header to Basic realm=\"Default Realm\"");
-                                exchange.getResponseHeaders().put(Headers.WWW_AUTHENTICATE, "Basic realm=\"Default Realm\"");
-                            }
-                            if(logger.isDebugEnabled())
-                                logger.debug("UnifiedSecurityHandler.handleRequest ends with an error.");
-                            return new Status(MISSING_AUTH_TOKEN);
-                        } else {
-                            // authorization is available. make sure that the length is greater than 5.
-                            if(authorization.trim().length() <= 5) {
-                                logger.error("Invalid/Unsupported authorization header {}", authorization);
-                                return new Status(INVALID_AUTHORIZATION_HEADER, authorization);
-                            }
-                            // check if it is basic or bearer and handler it differently.
-                            if(BASIC_PREFIX.equalsIgnoreCase(authorization.substring(0, 5))) {
-                                Map<String, HttpHandler> handlers = Handler.getHandlers();
-                                BasicAuthHandler handler = (BasicAuthHandler) handlers.get(BASIC_PREFIX.toLowerCase());
-                                if(handler == null) {
-                                    logger.error("Cannot find BasicAuthHandler with alias name basic.");
-                                    return new Status(HANDLER_NOT_FOUND, "com.networknt.basicauth.BasicAuthHandler@basic");
-                                } else {
-                                    // if the handler is not enabled in the configuration, break here to call next handler.
-                                    if(!handler.isEnabled()) {
-                                        break;
-                                    }
-                                    if(handler.handleBasicAuth(exchange, reqPath, authorization)) {
-                                        // verification is passed, go to the next handler in the chain
-                                        break;
-                                    } else {
-                                        // verification is not passed and an error is returned. Don't call the next handler.
-                                        // the error is set by the handler.handleBasicAuth method and the exchange is ended.
-                                        return null;
-                                    }
-                                }
-                            } else if (BEARER_PREFIX.equalsIgnoreCase(authorization.substring(0, 6))) {
-                                // in the case that a bearer token is used, there are three token types: jwt, sjwt and swt. we need to identify the type
-                                // and then call the right handler if the type is configured as true.
-                                Map<String, HttpHandler> handlers = Handler.getHandlers();
-                                // make sure the bearer token exists by checking the length.
-                                if(authorization.length() < 8) {
-                                    // it has only Bearer and space. return invalid bearer token error
-                                    logger.error("Invalid authorization header {}", authorization);
-                                    return new Status(INVALID_AUTHORIZATION_HEADER, authorization);
-                                }
-                                // remove the Bearer prefix to get the token.
-                                String token = authorization.substring(7);
-                                // first to identify the token type.
-                                boolean isJwtOrSjwt = StringUtils.isJwtToken(token);
-                                if(logger.isTraceEnabled()) logger.trace("Bearer token is jwt or sjwt = {}", isJwtOrSjwt);
-                                if(isJwtOrSjwt) {
-                                    // if sjwt is true, need to parse the token to see if it has scope or scp claim to identify if it is a jwt or sjwt.
-                                    if(pathPrefixAuth.isSjwt()) {
-                                        if(logger.isTraceEnabled()) logger.trace("SJWT is enabled.");
-                                        // check if jwt is true.
-                                        if(pathPrefixAuth.isJwt()) {
-                                            if(logger.isTraceEnabled()) logger.trace("JWT is enabled along with SJWT.");
-                                            // we need to check if the token has scope.
-                                            boolean isScopeInJwt = jwtVerifier.isScopeInJwt(token, pathPrefixAuth.getPrefix());
-                                            if(logger.isTraceEnabled()) logger.trace("Check token has scope = {}", isScopeInJwt);
-                                            if(isScopeInJwt) {
-                                                // normal jwt, call jwtVerifier to verify the token.
-                                                if(logger.isTraceEnabled()) logger.trace("Both jwt and sjwt are true and it has scope. This is a jwt token.");
-                                                AbstractJwtVerifyHandler handler = (AbstractJwtVerifyHandler) handlers.get(JWT);
-                                                if (handler == null) {
-                                                    logger.error("Cannot find JwtVerifyHandler with alias name jwt.");
-                                                    return new Status(HANDLER_NOT_FOUND, "com.networknt.openapi.JwtVerifyHandler@jwt");
-                                                } else {
-                                                    // if the handler is not enabled in the configuration, break here to call next handler.
-                                                    if(!handler.isEnabled()) {
-                                                        break;
-                                                    }
-                                                    // get the jwkServiceIds list.
-                                                    Status status = handler.handleJwt(exchange, pathPrefixAuth.getPrefix(), reqPath, pathPrefixAuth.getJwkServiceIds());
-                                                    if(status != null) {
-                                                        return status;
-                                                    } else {
-                                                        // call the next handler.
-                                                        break;
-                                                    }
-                                                }
-                                            } else {
-                                                // No scope in the token. It is a sjwt, call sjwtVerifier to verify the token.
-                                                if(logger.isTraceEnabled()) logger.trace("Both jwt and sjwt are true and no scope in the token. It is a sjwt token.");
-                                                AbstractJwtVerifyHandler handler = (AbstractJwtVerifyHandler) handlers.get(SJWT);
-                                                if (handler == null) {
-                                                    logger.error("Cannot find SimpleJwtVerifyHandler with alias name sjwt.");
-                                                    return new Status(HANDLER_NOT_FOUND, "com.networknt.openapi.SimpleJwtVerifyHandler@sjwt");
-                                                } else {
-                                                    // if the handler is not enabled in the configuration, break here to call next handler.
-                                                    if(!handler.isEnabled()) {
-                                                        break;
-                                                    }
-                                                    // get the jwkServiceIds list.
-                                                    Status status = handler.handleJwt(exchange, pathPrefixAuth.getPrefix(), reqPath, pathPrefixAuth.getSjwkServiceIds());
-                                                    if(status != null) {
-                                                        return status;
-                                                    } else {
-                                                        // verification is passed, go to the next handler in the chain.
-                                                        break;
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            // jwt is not true. this is must be a sjwt token without scope.
-                                            if(logger.isTraceEnabled()) logger.trace("jwt is not true and sjwt is true. This is a sjwt token.");
-                                            AbstractJwtVerifyHandler handler = (AbstractJwtVerifyHandler) handlers.get(SJWT);
-                                            if (handler == null) {
-                                                logger.error("Cannot find SimpleJwtVerifyHandler with alias name sjwt.");
-                                                return new Status(HANDLER_NOT_FOUND, "com.networknt.openapi.SimpleJwtVerifyHandler@sjwt");
-                                            } else {
-                                                // if the handler is not enabled in the configuration, break here to call next handler.
-                                                if(!handler.isEnabled()) {
-                                                    break;
-                                                }
-                                                // get the jwkServiceIds list.
-                                                Status status = handler.handleJwt(exchange, pathPrefixAuth.getPrefix(), reqPath, pathPrefixAuth.getSjwkServiceIds());
-                                                if(status != null) {
-                                                    return status;
-                                                } else {
-                                                    // verification is passed, go to the next handler in the chain.
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                    } else {
-                                        // this is just a standard jwt token with scopes.
-                                        if(logger.isTraceEnabled()) logger.trace("SJWT is not enabled and this is a jwt token.");
-                                        AbstractJwtVerifyHandler handler = (AbstractJwtVerifyHandler) handlers.get(JWT);
-                                        if (handler == null) {
-                                            logger.error("Cannot find JwtVerifyHandler with alias name jwt.");
-                                            return new Status(HANDLER_NOT_FOUND, "com.networknt.openapi.JwtVerifyHandler@jwt");
-                                        } else {
-                                            // if the handler is not enabled in the configuration, break here to call next handler.
-                                            if(!handler.isEnabled()) {
-                                                break;
-                                            }
-                                            // get the jwkServiceIds list.
-                                            Status status = handler.handleJwt(exchange, pathPrefixAuth.getPrefix(), reqPath, pathPrefixAuth.getJwkServiceIds());
-                                            if(status != null) {
-                                                return status;
-                                            } else {
-                                                // call the next handler.
-                                                break;
-                                            }
-                                        }
-                                    }
-                                } else {
-                                    // cannot assume it is a swt token. need to check if swt is enabled for the path prefix.
-                                    if(pathPrefixAuth.isSwt()) {
-                                        if(logger.isTraceEnabled()) logger.trace("Bearer token is swt.");
-                                        AbstractSwtVerifyHandler handler = (AbstractSwtVerifyHandler) handlers.get(SWT);
-                                        if (handler == null) {
-                                            logger.error("Cannot find SwtVerifyHandler with alias name swt.");
-                                            return new Status(HANDLER_NOT_FOUND, "com.networknt.openapi.SwtVerifyHandler@swt");
-                                        } else {
-                                            // if the handler is not enabled in the configuration, break here to call next handler.
-                                            if(!handler.isEnabled()) {
-                                                break;
-                                            }
-                                            // get the jwkServiceIds list.
-                                            Status status = handler.handleSwt(exchange, reqPath, pathPrefixAuth.getSwtServiceIds());
-                                            if(status != null) {
-                                                return status;
-                                            } else {
-                                                // verification is passed, go to the next handler in the chain.
-                                                break;
-                                            }
-                                        }
-                                    } else {
-                                        // invalid jwt token.
-                                        logger.error("Invalid/Unsupported authorization header {}", authorization);
-                                        return new Status(INVALID_AUTHORIZATION_HEADER, authorization);
-                                    }
-                                }
-                            } else {
-                                // not BASIC or BEARER, return an error.
-                                String s = authorization.length() > 10 ? authorization.substring(0, 10) : authorization;
-                                logger.error("Invalid/Unsupported authorization header {}", s);
-                                return new Status(INVALID_AUTHORIZATION_HEADER, s);
-                            }
-                        }
-                    } else if (pathPrefixAuth.isApikey()) {
-                        Map<String, HttpHandler> handlers = Handler.getHandlers();
-                        ApiKeyHandler handler = (ApiKeyHandler) handlers.get(API_KEY);
-                        if(handler == null) {
-                            logger.error("Cannot find ApiKeyHandler with alias name apikey.");
-                            return new Status(HANDLER_NOT_FOUND, "com.networknt.apikey.ApiKeyHandler@apikey");
-                        } else {
-                            // if the handler is not enabled in the configuration, break here to call next handler.
-                            if(!handler.isEnabled()) {
-                                break;
-                            }
-                            if(handler.handleApiKey(exchange, reqPath)) {
-                                // the APIKey handler successfully verified the credentials. Need to break here so that the next handler can be called.
-                                break;
-                            } else {
-                                // verification is not passed and an error is returned. need to bypass the next handler.
-                                return null;
-                            }
-                        }
-
-                    }
+        if (config.getPathPrefixAuths() != null) {
+            for (UnifiedPathPrefixAuth policy : config.getPathPrefixAuths()) {
+                if (path.startsWith(policy.getPrefix())) {
+                    return authenticate(exchange, path, policy);
                 }
             }
-            if(!found) {
-                // cannot find the prefix auth entry for request path.
-                logger.error("Cannot find prefix entry in pathPrefixAuths for {}", reqPath);
-                return new Status(MISSING_PATH_PREFIX_AUTH, reqPath);
-            }
-        } else {
-            // pathPrefixAuths is not defined in the values.yml
-            logger.error("Cannot find pathPrefixAuths definition for {}", reqPath);
-            return new Status(MISSING_PATH_PREFIX_AUTH, reqPath);
         }
-        return null;
+        return new Status(MISSING_PATH_PREFIX_AUTH, path);
+    }
+
+    private Status authenticate(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy) throws Exception {
+        if (policy.getHmacProfile() != null) {
+            HmacAuthenticationEvidence evidence = exchange.getAttachment(HmacAttachments.AUTHENTICATION_EVIDENCE);
+            if (evidence == null || !evidence.matches(policy.getPrefix(), policy.getHmacProfile(), path)) {
+                logger.error("Required HMAC evidence is missing or mismatched for profile={} prefix={}",
+                        policy.getHmacProfile(), policy.getPrefix());
+                return new Status(HMAC_UNAVAILABLE);
+            }
+        }
+
+        // Preserve Authorization precedence over API keys on mixed prefixes.
+        if (!policy.isBasic() && !policy.isJwt() && !policy.isSjwt() && !policy.isSwt()) {
+            if (policy.isApikey()) {
+                return invoke(API_KEY, ApiKeyHandler.class, handler ->
+                        handler.handleApiKey(exchange, path) ? null : new Status(API_KEY_MISMATCH, path));
+            }
+            return policy.getHmacProfile() != null ? null : new Status(MISSING_PATH_PREFIX_AUTH, path);
+        }
+
+        String authorization = exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION);
+        if (authorization == null) {
+            if (policy.isBasic()) {
+                exchange.getResponseHeaders().put(Headers.WWW_AUTHENTICATE, "Basic realm=\"Default Realm\"");
+            }
+            return new Status(MISSING_AUTH_TOKEN);
+        }
+
+        int separator = authorization.indexOf(' ');
+        if (separator <= 0) {
+            return new Status(INVALID_AUTHORIZATION_HEADER, "unknown");
+        }
+        String token = authorization.substring(separator + 1);
+        if (token.isBlank()) {
+            return new Status(INVALID_AUTHORIZATION_HEADER, "unknown");
+        }
+        String scheme = authorization.substring(0, separator);
+        if (BASIC_PREFIX.equalsIgnoreCase(scheme) && policy.isBasic()) {
+            return invoke(BASIC, BasicAuthHandler.class, handler ->
+                    handler.handleBasicAuth(exchange, path, authorization) ? null
+                            : new Status(INVALID_AUTHORIZATION_HEADER, BASIC_PREFIX));
+        }
+        if (BEARER_PREFIX.equalsIgnoreCase(scheme)) {
+            if (StringUtils.isJwtToken(token)) {
+                if (policy.isJwt() || policy.isSjwt()) {
+                    boolean simple = policy.isSjwt() && (!policy.isJwt()
+                            || !jwtVerifier.isScopeInJwt(token, policy.getPrefix()));
+                    return invoke(simple ? SJWT : JWT, AbstractJwtVerifyHandler.class, handler ->
+                            handler.handleJwt(exchange, policy.getPrefix(), path,
+                                    simple ? policy.getSjwkServiceIds() : policy.getJwkServiceIds()));
+                }
+            } else if (policy.isSwt()) {
+                return invoke(SWT, AbstractSwtVerifyHandler.class, handler ->
+                        handler.handleSwt(exchange, path, policy.getSwtServiceIds()));
+            }
+        }
+        // Never include the credential or an untrusted scheme in the error response.
+        return new Status(INVALID_AUTHORIZATION_HEADER, "unsupported");
+    }
+
+    @FunctionalInterface
+    private interface Verification<T> {
+        Status verify(T handler) throws Exception;
+    }
+
+    private <T extends MiddlewareHandler> Status invoke(String alias, Class<T> type, Verification<T> verification)
+            throws Exception {
+        HttpHandler handler = Handler.getHandlers().get(alias);
+        if (!type.isInstance(handler)) {
+            logger.error("Unified security requires {} registered as {}", type.getName(), alias);
+            return new Status(HANDLER_NOT_FOUND, type.getName() + "@" + alias);
+        }
+        T verifier = type.cast(handler);
+        if (!verifier.isEnabled()) {
+            logger.error("Required authentication handler {} is disabled", alias);
+            return new Status(HANDLER_DISABLED, alias);
+        }
+        return verification.verify(verifier);
     }
 
     @Override
