@@ -14,7 +14,6 @@ import com.networknt.status.Status;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -61,12 +60,8 @@ public class SwtVerifier extends TokenVerifier {
      */
     @SuppressWarnings("unchecked")
     private Result<TokenInfo> getTokenInfoForToken(String swt, Object requestPathOrSwtServiceIds, String clientId, String clientSecret) {
-        if (logger.isTraceEnabled()) {
-            logger.trace("swt = " + swt + requestPathOrSwtServiceIds instanceof String ? " requestPath = " + requestPathOrSwtServiceIds : " swtServiceIds = " + requestPathOrSwtServiceIds + " clientId = " + clientId + " clientSecret = " + clientSecret);
-        }
         ClientConfig clientConfig = ClientConfig.get();
         Result<TokenInfo> result = null;
-        AuthServerConfig authServerConfig;
 
         if (requestPathOrSwtServiceIds != null && clientConfig.getOAuth().isMultipleAuthServers()) {
             if(requestPathOrSwtServiceIds instanceof String) {
@@ -85,25 +80,13 @@ public class SwtVerifier extends TokenVerifier {
                 if (serviceId == null) {
                     throw new ConfigException("serviceId cannot be identified in client.yml with the requestPath = " + requestPath);
                 }
-                authServerConfig = getJwkConfig(clientConfig, serviceId);
-                // overwrite the clientId and clientSecret from the exchange headers.
-                if(authServerConfig != null && clientId != null && clientSecret != null) {
-                    authServerConfig.setClientId(clientId.toCharArray());
-                    authServerConfig.setClientSecret(clientSecret.toCharArray());
-                }
-                result = inspectToken(swt, authServerConfig);
+                result = inspectToken(swt, getJwkConfig(clientConfig, serviceId), clientId, clientSecret);
             } else if (requestPathOrSwtServiceIds instanceof List) {
                 // for this particular path prefix, there are two OAuth servers set up to inspect the token. Which one is success
                 // with active true will be used. Here we just return the one entry with active equal to true.
                 List<String> swtServiceIds = (List<String>)requestPathOrSwtServiceIds;
                 for(String serviceId: swtServiceIds) {
-                    authServerConfig = getJwkConfig(clientConfig, serviceId);
-                    // overwrite the clientId and clientSecret from the exchange headers.
-                    if(authServerConfig != null && clientId != null && clientSecret != null) {
-                        authServerConfig.setClientId(clientId.toCharArray());
-                        authServerConfig.setClientSecret(clientSecret.toCharArray());
-                    }
-                    result  = inspectToken(swt, authServerConfig);
+                    result = inspectToken(swt, getJwkConfig(clientConfig, serviceId), clientId, clientSecret);
                     if(result.isSuccess()) {
                         // find the first success, we need to break the loop.
                         break;
@@ -114,23 +97,19 @@ public class SwtVerifier extends TokenVerifier {
                 throw new ConfigException("requestPathOrSwtServiceIds must be a string or a list of strings");
             }
         } else {
-            // get the token introspection config from the key section in the client.yml token key, but overwrite the clientId and clientSecret.
-            authServerConfig = new AuthServerConfig();
-            if(clientId != null && clientSecret != null) {
-                authServerConfig.setClientId(clientId.toCharArray());
-                authServerConfig.setClientSecret(clientSecret.toCharArray());
-            }
-            result = inspectToken(swt, authServerConfig);
+            result = inspectToken(swt, new AuthServerConfig(), clientId, clientSecret);
         }
         return result;
     }
 
-    private Result<TokenInfo> inspectToken(String swt, AuthServerConfig authServerConfig) {
-        // get the token info with the swt token and config map.
-        if (logger.isTraceEnabled() && authServerConfig != null)
-            logger.trace("OAuth token info introspection config = {}", JsonMapper.toJson(authServerConfig));
-        // config is not null if isMultipleAuthServers is true. If it is null, then the key section is used from the client.yml
+    private Result<TokenInfo> inspectToken(String swt, AuthServerConfig authServerConfig,
+                                           String clientId, String clientSecret) {
         TokenIntrospectionRequest introspectionRequest = new TokenIntrospectionRequest(swt, authServerConfig);
+        // The selected server may be shared by all requests. Override only this request's credentials.
+        if (authServerConfig != null && clientId != null && clientSecret != null) {
+            introspectionRequest.setClientId(clientId);
+            introspectionRequest.setClientSecret(clientSecret);
+        }
 
         try {
             if (logger.isTraceEnabled())
