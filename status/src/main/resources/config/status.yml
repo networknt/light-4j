@@ -636,6 +636,11 @@ ERR10098:
   code: ERR10098
   message: REQUEST_PATH_DENIED
   description: Access to the requested path is forbidden.
+ERR10099:
+  statusCode: 400
+  code: ERR10099
+  message: AMBIGUOUS_REQUEST_PATH
+  description: The request path must not contain dot segments.
 
 # 11000-11499 swagger-validator errors
 ERR11000:

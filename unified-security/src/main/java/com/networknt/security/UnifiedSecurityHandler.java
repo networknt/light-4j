@@ -15,6 +15,8 @@ import io.undertow.util.Headers;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.regex.Pattern;
+
 /**
  * This is a security handler that combines Anonymous, ApiKey, Basic and OAuth together to avoid all of them
  * to be wired in the request/response chain and skip some of them based on the request path. It allows one
@@ -39,6 +41,11 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
     static final String HANDLER_NOT_FOUND = "ERR11200";
     static final String MISSING_PATH_PREFIX_AUTH = "ERR10078";
     static final String HMAC_UNAVAILABLE = "ERR10095";
+    static final String AMBIGUOUS_REQUEST_PATH = "ERR10099";
+    // Separators that a backend may honor, including encoded slashes that Undertow leaves in the request path.
+    private static final Pattern PATH_SEPARATOR = Pattern.compile("[/\\\\]|%2f|%5c", Pattern.CASE_INSENSITIVE);
+    private static final Pattern PATH_PARAMETER = Pattern.compile(";|%3b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ENCODED_DOT = Pattern.compile("%2e", Pattern.CASE_INSENSITIVE);
     // make this static variable public so that it can be accessed from the server-info module
     private volatile HttpHandler next;
     private volatile JwtVerifier jwtVerifier;
@@ -93,6 +100,11 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
                 exchange.getRequestHeaders().remove(header);
             }
         }
+        // The proxy forwards the original URI, so a backend could resolve a dot segment to a path with a different policy.
+        if (hasDotSegment(path) || hasDotSegment(exchange.getRequestURI())) {
+            logger.error("Rejected a request path with a dot segment");
+            return new Status(AMBIGUOUS_REQUEST_PATH);
+        }
         if (config.isAnonymousPath(path)) {
             return null;
         }
@@ -104,6 +116,16 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
             }
         }
         return new Status(MISSING_PATH_PREFIX_AUTH, path);
+    }
+
+    /** Detect "." and ".." segments, including encoded forms and segments with path parameters such as "..;a=b". */
+    static boolean hasDotSegment(String path) {
+        if (path == null || (path.indexOf('.') < 0 && path.indexOf('%') < 0)) return false;
+        for (String segment : PATH_SEPARATOR.split(path)) {
+            String name = ENCODED_DOT.matcher(PATH_PARAMETER.split(segment, 2)[0]).replaceAll(".");
+            if (name.equals(".") || name.equals("..")) return true;
+        }
+        return false;
     }
 
     private Status authenticate(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy) throws Exception {
