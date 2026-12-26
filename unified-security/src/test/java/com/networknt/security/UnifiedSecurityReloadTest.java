@@ -15,6 +15,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.InetSocketAddress;
@@ -144,8 +145,8 @@ class UnifiedSecurityReloadTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {true, false})
-    void failedKeyReloadDoesNotBlockOrRetryEveryRequest(boolean changeConfig) throws Exception {
+    @CsvSource({"false, false", "false, true", "true, true"})
+    void failedKeyReloadDoesNotBlockOrRetryEveryRequest(boolean multipleServers, boolean changeConfig) throws Exception {
         var originalClient = ClientConfig.get().getMappedConfig();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var key = RsaJwkGenerator.generateJwk(2048);
@@ -172,9 +173,10 @@ class UnifiedSecurityReloadTest {
         try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
             var client = new HashMap<>(originalClient);
             client.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
-            client.put("oauth", Map.of("multipleAuthServers", false, "token", Map.of("key", Map.of(
-                    "server_url", "http://127.0.0.1:" + server.getAddress().getPort(),
-                    "uri", "/keys", "enableHttp2", false))));
+            var endpoint = Map.of("server_url", "http://127.0.0.1:" + server.getAddress().getPort(),
+                    "uri", "/keys", "enableHttp2", false);
+            var keys = multipleServers ? Map.of("serviceIdAuthServers", Map.of("test-service", endpoint)) : endpoint;
+            client.put("oauth", Map.of("multipleAuthServers", multipleServers, "token", Map.of("key", keys)));
             cache.clearConfigCache(ClientConfig.CONFIG_NAME);
             cache.putInConfigCache(ClientConfig.CONFIG_NAME, client);
             handlers.put("jwt", new AbstractJwtVerifyHandler() {
