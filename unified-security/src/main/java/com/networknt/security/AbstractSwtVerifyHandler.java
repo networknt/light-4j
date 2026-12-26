@@ -52,13 +52,11 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
         return this;
     }
 
-    @Override
-    public boolean isEnabled() {
-        return config.isEnableVerifySwt();
-    }
-
-    @Override
-    public void handleRequest(HttpServerExchange exchange) throws Exception {
+    /**
+     * Picks up a reloaded security config and rebuilds the verifier. UnifiedSecurityHandler calls this because it
+     * goes to the verification methods without going through handleRequest.
+     */
+    public void reloadConfig() {
         SecurityConfig securityConfig = SecurityConfig.load();
         if (securityConfig != config) {
             synchronized (AbstractSwtVerifyHandler.class) {
@@ -68,6 +66,16 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                 }
             }
         }
+    }
+
+    @Override
+    public boolean isEnabled() {
+        return config.isEnableVerifySwt();
+    }
+
+    @Override
+    public void handleRequest(HttpServerExchange exchange) throws Exception {
+        reloadConfig();
         if (logger.isDebugEnabled())
             logger.debug("SwtVerifyHandler.handleRequest starts.");
 

@@ -44,15 +44,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
     @Override
     @SuppressWarnings("unchecked")
     public void handleRequest(final HttpServerExchange exchange) throws Exception {
-        SecurityConfig securityConfig = SecurityConfig.load();
-        if (securityConfig != config) {
-            synchronized (AbstractJwtVerifyHandler.class) {
-                if (securityConfig != config) {
-                    config = securityConfig;
-                    jwtVerifier = new JwtVerifier(config);
-                }
-            }
-        }
+        reloadConfig();
         if (logger.isDebugEnabled())
             logger.debug("JwtVerifyHandler.handleRequest starts.");
 
@@ -421,6 +413,22 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
     @Override
     public JwtVerifier getJwtVerifier() {
         return jwtVerifier;
+    }
+
+    /**
+     * Picks up a reloaded security config and rebuilds the verifier. UnifiedSecurityHandler calls this because it
+     * goes to the verification methods without going through handleRequest.
+     */
+    public void reloadConfig() {
+        SecurityConfig securityConfig = SecurityConfig.load();
+        if (securityConfig != config) {
+            synchronized (AbstractJwtVerifyHandler.class) {
+                if (securityConfig != config) {
+                    config = securityConfig;
+                    jwtVerifier = new JwtVerifier(config);
+                }
+            }
+        }
     }
 
     @Override

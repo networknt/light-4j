@@ -178,6 +178,9 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
             return new Status(HANDLER_NOT_FOUND, type.getName() + "@" + alias);
         }
         T verifier = type.cast(handler);
+        // isEnabled and the verification methods read what handleRequest would have refreshed.
+        if (verifier instanceof AbstractJwtVerifyHandler jwt) jwt.reloadConfig();
+        if (verifier instanceof AbstractSwtVerifyHandler swt) swt.reloadConfig();
         if (!verifier.isEnabled()) {
             logger.error("Required authentication handler {} is disabled", alias);
             return new Status(HANDLER_DISABLED, alias);
