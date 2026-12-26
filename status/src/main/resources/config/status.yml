@@ -642,6 +642,12 @@ ERR10099:
   message: AMBIGUOUS_REQUEST_PATH
   description: The request path must not contain dot segments.
 
+ERR10100:
+  statusCode: 503
+  code: ERR10100
+  message: JWT_VERIFIER_UNAVAILABLE
+  description: JWT verification is temporarily unavailable.
+
 # 11000-11499 swagger-validator errors
 ERR11000:
   statusCode: 400
