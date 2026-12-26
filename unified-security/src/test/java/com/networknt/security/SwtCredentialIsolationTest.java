@@ -1,0 +1,140 @@
+package com.networknt.security;
+
+import com.networknt.client.AuthServerConfig;
+import com.networknt.client.ClientConfig;
+import com.networknt.config.Config;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.Base64;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Isolated
+class SwtCredentialIsolationTest {
+    private final Config cache = Config.getInstance();
+    private final Map<String, Object> original = ClientConfig.get().getMappedConfig();
+    private final SecurityConfig previous = SwtVerifier.config;
+    private final SwtVerifier verifier = new SwtVerifier(SecurityConfig.load());
+    private final ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
+    private final Map<String, String> received = new ConcurrentHashMap<>();
+    private final CountDownLatch concurrent = new CountDownLatch(2);
+    private HttpServer server;
+    private AuthServerConfig shared;
+
+    @BeforeEach
+    void configure() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(pool);
+        server.createContext("/introspect", this::introspect);
+        server.start();
+    }
+
+    private void configureClient(boolean multiple) {
+        var endpoint = Map.of("server_url", "http://127.0.0.1:" + server.getAddress().getPort(),
+                "uri", "/introspect", "client_id", "configured", "client_secret", "default-secret");
+        var settings = new HashMap<>(original);
+        settings.put("pathPrefixServices", Map.of("/orders", "orders-auth"));
+        settings.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
+        var keys = multiple ? Map.of("serviceIdAuthServers", Map.of("orders-auth", endpoint)) : endpoint;
+        settings.put("oauth", Map.of("multipleAuthServers", multiple, "token", Map.of("key", keys)));
+        cache.clearConfigCache(ClientConfig.CONFIG_NAME);
+        cache.putInConfigCache(ClientConfig.CONFIG_NAME, settings);
+        if (multiple) shared = verifier.getJwkConfig(ClientConfig.get(), "orders-auth");
+    }
+
+    @AfterEach
+    void restore() {
+        if (server != null) server.stop(0);
+        pool.close();
+        SwtVerifier.config = previous;
+        cache.clearConfigCache(ClientConfig.CONFIG_NAME);
+        cache.putInConfigCache(ClientConfig.CONFIG_NAME, original);
+    }
+
+    private void introspect(HttpExchange exchange) throws IOException {
+        try (exchange) {
+            String form = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            received.put(form, exchange.getRequestHeaders().getFirst("Authorization"));
+            if (form.startsWith("token=parallel")) {
+                concurrent.countDown();
+                if (!concurrent.await(5, TimeUnit.SECONDS)) return;
+            }
+            byte[] response = "{\"active\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, response.length);
+            exchange.getResponseBody().write(response);
+        } catch (InterruptedException _) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void verify(String token, List<String> services, String id, String secret) {
+        assertTrue(verifier.verifySwt(token, "/orders/1", services, id, secret).isSuccess());
+    }
+
+    private void assertCredentials(String token, String credentials) {
+        String encoded = Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
+        assertEquals("Basic " + encoded, received.get("token=" + token));
+    }
+
+    private void assertConfiguredCredentials() {
+        assertSame(shared, verifier.getJwkConfig(ClientConfig.get(), "orders-auth"));
+        assertArrayEquals("configured".toCharArray(), shared.getClientId());
+        assertArrayEquals("default-secret".toCharArray(), shared.getClientSecret());
+    }
+
+    @Test
+    void singleServerStillUsesConfiguredAndOverriddenCredentials() {
+        configureClient(false);
+        verify("override", null, "first", "first-secret");
+        verify("default", null, null, null);
+        assertCredentials("override", "first:first-secret");
+        assertCredentials("default", "configured:default-secret");
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void overrideDoesNotAffectLaterRequests(boolean byServiceId) {
+        configureClient(true);
+        List<String> services = byServiceId ? List.of("orders-auth") : null;
+        verify("override", services, "first", "first-secret");
+        verify("default", services, null, null);
+        verify("partial", services, "second", null);
+        assertCredentials("override", "first:first-secret");
+        assertCredentials("default", "configured:default-secret");
+        assertCredentials("partial", "configured:default-secret");
+        assertConfiguredCredentials();
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void concurrentRequestsKeepTheirOwnCredentials(boolean byServiceId) throws Exception {
+        configureClient(true);
+        List<String> services = byServiceId ? List.of("orders-auth") : null;
+        var first = pool.submit(() -> verify("parallel1", services, "first", "first-secret"));
+        var second = pool.submit(() -> verify("parallel2", services, "second", "second-secret"));
+        first.get(10, TimeUnit.SECONDS);
+        second.get(10, TimeUnit.SECONDS);
+        assertCredentials("parallel1", "first:first-secret");
+        assertCredentials("parallel2", "second:second-secret");
+        assertConfiguredCredentials();
+    }
+}
