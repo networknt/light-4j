@@ -264,7 +264,8 @@ public class JwtVerifier extends TokenVerifier {
             throws InvalidJwtException, ExpiredTokenException {
         JwtClaims claims;
         String jwtJson = null;
-        if (Boolean.TRUE.equals(enableJwtCache) && cacheManager != null) {
+        boolean cacheClaims = canCacheClaims(pathPrefix);
+        if (cacheClaims) {
             if(pathPrefix != null) {
                 jwtJson = (String)cacheManager.get(JWT, pathPrefix + ":" + jwt);
             } else {
@@ -311,7 +312,7 @@ public class JwtVerifier extends TokenVerifier {
         // Validate the JWT and process it to the Claims
         jwtContext = consumer.process(jwt);
         claims = jwtContext.getJwtClaims();
-        if (Boolean.TRUE.equals(enableJwtCache) && cacheManager != null) {
+        if (cacheClaims) {
             if(pathPrefix != null) {
                 cacheManager.put(JWT, pathPrefix + ":" + jwt, claims.toJson());
             } else {
@@ -322,6 +323,16 @@ public class JwtVerifier extends TokenVerifier {
             }
         }
         return claims;
+    }
+
+    private static boolean usesMultipleServers(ClientConfig client) {
+        return client.getOAuth() != null && client.isMultipleAuthServers();
+    }
+
+    private boolean canCacheClaims(String pathPrefix) {
+        // Without a prefix, the token alone cannot identify the trusted server.
+        return Boolean.TRUE.equals(enableJwtCache) && cacheManager != null
+                && (pathPrefix != null || !usesMultipleServers(ClientConfig.get()));
     }
 
     /**
@@ -335,7 +346,7 @@ public class JwtVerifier extends TokenVerifier {
     public boolean isScopeInJwt(String jwt, String pathPrefix) throws InvalidJwtException {
         JwtClaims claims;
         String jwtJson = null;
-        if (Boolean.TRUE.equals(enableJwtCache) && cacheManager != null) {
+        if (canCacheClaims(pathPrefix)) {
             if(pathPrefix != null) {
                 jwtJson = (String)cacheManager.get(JWT, pathPrefix + ":" + jwt);
             } else {
@@ -511,7 +522,7 @@ public class JwtVerifier extends TokenVerifier {
                 ClientConfig clientConfig = ClientConfig.get();
                 JsonWebKey jwk = null;
                 if(cacheManager != null) {
-                    if(requestPathOrJwkServiceIds == null) {
+                    if (requestPathOrJwkServiceIds == null || !usesMultipleServers(clientConfig)) {
                         // single oauth server, kid is the key for the jwk cache
                         jwk = (JsonWebKey)cacheManager.get(JWK, kid);
                     } else if(requestPathOrJwkServiceIds instanceof String) {
@@ -741,11 +752,11 @@ public class JwtVerifier extends TokenVerifier {
             if (snapshot != null && snapshot.fresh()) {
                 lastSuccess = completedAt;
                 delay = INTERVAL;
-            } else if (snapshot == null || snapshot.keys().getJsonWebKeys().isEmpty() || completedAt - lastSuccess >= MAX_AGE) {
-                snapshot = null;
-                delay = RETRY;
             } else {
-                delay = Math.clamp(MAX_AGE - (completedAt - lastSuccess), RETRY, INTERVAL);
+                delay = RETRY;
+                if (snapshot != null && (snapshot.keys().getJsonWebKeys().isEmpty() || completedAt - lastSuccess >= MAX_AGE)) {
+                    snapshot = null;
+                }
             }
             return snapshot;
         }
