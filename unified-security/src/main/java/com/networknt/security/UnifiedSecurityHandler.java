@@ -86,7 +86,14 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
     public Status verifyUnifiedSecurity(HttpServerExchange exchange) throws Exception {
         UnifiedSecurityConfig config = UnifiedSecurityConfig.load();
         String path = exchange.getRequestPath();
-        if (config.getAnonymousPrefixes() != null && config.getAnonymousPrefixes().stream().anyMatch(path::startsWith)) {
+        // These headers belong to verified claims, even when the selected policy needs no token.
+        var claims = SecurityConfig.load().getPassThroughClaims();
+        if (claims != null) {
+            for (String header : claims.values()) {
+                exchange.getRequestHeaders().remove(header);
+            }
+        }
+        if (config.isAnonymousPath(path)) {
             return null;
         }
         if (config.getPathPrefixAuths() != null) {
@@ -113,7 +120,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         if (!policy.isBasic() && !policy.isJwt() && !policy.isSjwt() && !policy.isSwt()) {
             if (policy.isApikey()) {
                 return invoke(API_KEY, ApiKeyHandler.class, handler ->
-                        handler.handleApiKey(exchange, path) ? null : new Status(API_KEY_MISMATCH, path));
+                        handler.handleRequiredApiKey(exchange, path) ? null : new Status(API_KEY_MISMATCH, path));
             }
             return policy.getHmacProfile() != null ? null : new Status(MISSING_PATH_PREFIX_AUTH, path);
         }

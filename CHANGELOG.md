@@ -4,6 +4,10 @@
 
 ### Upgrading unified security
 
+- Anonymous prefixes now match whole path segments. `/health` allows `/health` and `/health/live`, but `/healthcare` needs its own rule. Blank settings and empty entries such as the first item in `,/health` no longer make every path anonymous. A trailing slash still matches descendants, and `/` still permits every path.
+- Each path that requires an API key through unified security needs a matching entry in `apikey.yml`. The standalone API key handler still skips unconfigured paths.
+- Unified security removes incoming headers named by `security.passThroughClaims` before authentication. Only verified claims with a value populate those headers. If multiple claims map to one header, a missing claim no longer erases a verified value. Check any downstream dependencies on client-supplied values before upgrading. See [#2901](https://github.com/networknt/light-4j/issues/2901).
+
 Unified security now stops the handler chain after a wrong Basic password or API key. Previously, a business handler or proxy could still run after the authentication handler sent HTTP 401.
 
 Check each protected prefix in `unified-security.yml`. Register the required handlers in `handler.yml` and enable them in their own configurations. Unified security now rejects disallowed schemes, disabled handlers (`ERR10065`), and prefixes without an authentication method. Valid HMAC-only prefixes continue to work. Use `anonymousPrefixes` for intentionally public paths. See [#2898](https://github.com/networknt/light-4j/issues/2898).

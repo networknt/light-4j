@@ -52,9 +52,9 @@ public class UnifiedSecurityConfig {
             configFieldName = ANONYMOUS_PREFIXES,
             externalizedKeyName = ANONYMOUS_PREFIXES,
             items = String.class,
-            description = "Anonymous prefixes configuration. A list of request path prefixes. The anonymous prefixes will be checked\n" +
-                          "first, and if any path is matched, all other security checks will be bypassed, and the request goes to\n" +
-                          "the next handler in the chain. You can use json array or string separated by comma or YAML format."
+            description = "Anonymous prefixes bypass authentication and match whole path segments. /health covers /health/live\n" +
+                          "but does not cover /healthcare. Empty entries are ignored. A trailing slash matches descendants.\n" +
+                          "pathPrefixAuths still uses plain prefix matching. Use a JSON array, comma-separated string or YAML list."
     )
     List<String> anonymousPrefixes;
 
@@ -148,6 +148,31 @@ public class UnifiedSecurityConfig {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    /** Anonymous prefixes match whole path segments. A trailing slash already supplies the boundary. */
+    public boolean isAnonymousPath(String path) {
+        if (anonymousPrefixes == null) return false;
+        for (String prefix : anonymousPrefixes) {
+            if (matchesAnonymousPrefix(path, prefix)) return true;
+        }
+        return false;
+    }
+
+    private static boolean matchesAnonymousPrefix(String path, String prefix) {
+        return prefix != null && !prefix.isEmpty() && path.startsWith(prefix)
+                && (path.length() == prefix.length() || prefix.endsWith("/") || path.charAt(prefix.length()) == '/');
+    }
+
+    /** Protected prefixes still use raw startsWith matching, including for HMAC. */
+    public void validateAnonymousOverlap(String protectedPrefix, String rulePath) {
+        if (anonymousPrefixes == null) return;
+        for (String anonymous : anonymousPrefixes) {
+            if (anonymous != null && !anonymous.isEmpty()
+                    && (anonymous.startsWith(protectedPrefix) || matchesAnonymousPrefix(protectedPrefix, anonymous))) {
+                throw new ConfigException(rulePath + " overlaps anonymous prefix " + anonymous + '.');
+            }
+        }
     }
 
     public List<String> getAnonymousPrefixes() {
@@ -350,13 +375,7 @@ public class UnifiedSecurityConfig {
                         || earlierPrefix.startsWith(rule.getPrefix())))
                     throw new ConfigException(path + " is shadowed by earlier prefix " + earlierPrefix + '.');
             }
-            if (anonymousPrefixes != null) {
-                for (String anonymous : anonymousPrefixes) {
-                    if (anonymous != null && (rule.getPrefix().startsWith(anonymous)
-                            || anonymous.startsWith(rule.getPrefix())))
-                        throw new ConfigException(path + " overlaps anonymous prefix " + anonymous + '.');
-                }
-            }
+            validateAnonymousOverlap(rule.getPrefix(), path);
         }
     }
 }

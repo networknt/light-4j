@@ -79,9 +79,15 @@ class HmacRuntimeValidationTest {
                 () -> unified("unified-shadowed",
                         List.of(Map.of("prefix", "/github"), hmac), List.of()));
 
-        Assertions.assertThrows(ConfigException.class,
-                () -> unified("unified-anonymous",
-                        List.of(hmac), List.of("/github")));
+        // /github is anonymous but /github-webhook is a distinct segment.
+        UnifiedSecurityConfig separate = unified("unified-separate", List.of(hmac), List.of("/github"));
+        Assertions.assertNotNull(runtime("hmac-separate", separate));
+        for (String prefix : List.of("/", "/github-webhook", "/github-webhook/events")) {
+            Assertions.assertThrows(ConfigException.class,
+                    () -> unified("unified-anonymous", List.of(hmac), List.of(prefix)));
+            separate.setAnonymousPrefixes(List.of(prefix));
+            Assertions.assertThrows(ConfigException.class, () -> runtime("hmac-overlap", separate));
+        }
 
         UnifiedSecurityConfig mutated = unified("unified-mutated-shadow",
                 List.of(hmac), List.of());
