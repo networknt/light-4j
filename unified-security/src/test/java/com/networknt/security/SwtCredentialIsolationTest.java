@@ -5,6 +5,12 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.networknt.client.oauth.OauthHelper;
+import com.networknt.client.oauth.TokenInfo;
+import com.networknt.exception.ClientException;
+import com.networknt.httpstring.HttpStringConstants;
+import io.undertow.server.HttpServerExchange;
+import io.undertow.util.Headers;
+import io.undertow.util.HttpString;
 import com.networknt.monad.Success;
 import com.networknt.client.AuthServerConfig;
 import com.networknt.client.ClientConfig;
@@ -17,6 +23,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.IOException;
@@ -36,7 +43,9 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.mockStatic;
+import static org.mockito.Mockito.when;
 
 @Isolated
 class SwtCredentialIsolationTest {
@@ -113,8 +122,14 @@ class SwtCredentialIsolationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"ERR10079", "ERR10080", "ERR10081"})
-    void introspectionFailuresKeepTokensOutOfLogsAndResponses(String code) {
+    @CsvSource({
+            "ERR10079,connection,ClientException > IllegalStateException",
+            "ERR10079,malformed,RuntimeException",
+            "ERR10080,invalid_client,invalid_client",
+            "ERR10080,unknown,unrecognized error",
+            "ERR10081,inactive,none"
+    })
+    void introspectionFailuresKeepTokensOutOfLogsAndResponses(String code, String scenario, String diagnostic) {
         configureClient(true);
         String token = "private-swt-fixture";
         var logger = (Logger) org.slf4j.LoggerFactory.getLogger(SwtVerifier.class);
@@ -125,12 +140,14 @@ class SwtCredentialIsolationTest {
         logger.setLevel(Level.TRACE);
         try (var oauth = mockStatic(OauthHelper.class)) {
             var request = oauth.when(() -> OauthHelper.getIntrospection(eq(token), any()));
-            if ("ERR10079".equals(code)) {
-                request.thenThrow(new IllegalStateException(token));
-            } else if ("ERR10080".equals(code)) {
-                request.thenReturn(Success.of("{\"error\":\"invalid_token\",\"error_description\":\"" + token + "\"}"));
-            } else {
-                request.thenReturn(Success.of("{\"active\":false,\"sub\":\"" + token + "\"}"));
+            switch (scenario) {
+                case "connection" -> request.thenThrow(new ClientException(new IllegalStateException(token)));
+                case "malformed" -> request.thenReturn(Success.of("{\"sub\":\"" + token + "\","));
+                case "inactive" -> request.thenReturn(Success.of("{\"active\":false,\"sub\":\"" + token + "\"}"));
+                default -> {
+                    String error = "unknown".equals(scenario) ? token : scenario;
+                    request.thenReturn(Success.of("{\"error\":\"" + error + "\",\"error_description\":\"" + token + "\"}"));
+                }
             }
             var result = verifier.verifySwt(token, "/orders/1", null, null, null);
             assertTrue(result.isFailure());
@@ -140,6 +157,11 @@ class SwtCredentialIsolationTest {
             assertFalse(status.getDescription().contains("%s"));
             assertFalse(status.toString().contains(token));
             assertFalse(events.list.isEmpty());
+            if (!"none".equals(diagnostic)) {
+                assertTrue(events.list.stream().anyMatch(event -> event.getLevel() == Level.ERROR
+                        && event.getFormattedMessage().contains(diagnostic)
+                        && event.getFormattedMessage().contains("127.0.0.1")));
+            }
             for (var event : events.list) {
                 assertFalse(event.getFormattedMessage().contains(token));
                 assertNull(event.getThrowableProxy());
@@ -148,6 +170,69 @@ class SwtCredentialIsolationTest {
             logger.detachAppender(events);
             logger.setLevel(originalLevel);
             events.stop();
+        }
+    }
+
+    @Test
+    void handlerKeepsCredentialsAndScopeExceptionsPrivateAtTraceLevel() throws Exception {
+        var oldVerifier = AbstractSwtVerifyHandler.swtVerifier;
+        var oldConfig = AbstractSwtVerifyHandler.config;
+        var originalSettings = SecurityConfig.load().getMappedConfig();
+        var settings = new HashMap<>(originalSettings);
+        settings.put("enableVerifyScope", true);
+        settings.put("swtClientIdHeader", "X-Client-Id");
+        settings.put("swtClientSecretHeader", "X-Client-Secret");
+        var logger = (Logger) AbstractSwtVerifyHandler.logger;
+        var originalLevel = logger.getLevel();
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        logger.setLevel(Level.TRACE);
+        try {
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, settings);
+            var security = SecurityConfig.load();
+            AbstractSwtVerifyHandler.config = security;
+            var stub = mock(SwtVerifier.class);
+            AbstractSwtVerifyHandler.swtVerifier = stub;
+            String secret = "secret-one-secret-two";
+            String primary = "primary-token";
+            String scope = "scope-token";
+            var info = new TokenInfo();
+            when(stub.verifySwt(primary, "/orders", null, "client", secret)).thenReturn(Success.of(info));
+            when(stub.verifySwt(scope, "/orders", null, "client", secret))
+                    .thenThrow(new IllegalStateException(scope));
+            var exchange = new HttpServerExchange(null);
+            var headers = exchange.getRequestHeaders();
+            headers.put(Headers.AUTHORIZATION, "Bearer " + primary);
+            headers.put(HttpStringConstants.SCOPE_TOKEN, "Bearer " + scope);
+            headers.put(new HttpString("X-Client-Id"), "client");
+            headers.put(new HttpString("X-Client-Secret"), secret);
+            var handler = new AbstractSwtVerifyHandler() {
+                @Override
+                public List<String> getSpecScopes(HttpServerExchange request, Map<String, Object> audit) {
+                    return List.of();
+                }
+            };
+            var status = handler.handleSwt(exchange, "/orders", null);
+            assertEquals("ERR10082", status.getCode());
+            assertFalse(status.toString().contains(scope));
+            assertFalse(events.list.isEmpty());
+            for (var event : events.list) {
+                String message = event.getFormattedMessage();
+                assertFalse(message.contains("secret-two"));
+                assertFalse(message.contains("primary-to"));
+                assertFalse(message.contains("scope-toke"));
+                assertNull(event.getThrowableProxy());
+            }
+        } finally {
+            logger.detachAppender(events);
+            logger.setLevel(originalLevel);
+            events.stop();
+            AbstractSwtVerifyHandler.swtVerifier = oldVerifier;
+            AbstractSwtVerifyHandler.config = oldConfig;
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, originalSettings);
         }
     }
 

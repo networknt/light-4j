@@ -8,7 +8,6 @@ import com.networknt.httpstring.HttpStringConstants;
 import com.networknt.monad.Result;
 import com.networknt.status.Status;
 import com.networknt.utility.Constants;
-import com.networknt.utility.StringUtils;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
@@ -124,7 +123,6 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
             if (swt != null) {
                 String swtClientId = headerMap.getFirst(config.getSwtClientIdHeader());
                 String swtClientSecret = headerMap.getFirst(config.getSwtClientSecretHeader());
-                if(logger.isTraceEnabled()) logger.trace("header swtClientId = " + swtClientId + ", header swtClientSecret = " + StringUtils.maskHalfString(swtClientSecret));
                 Result<TokenInfo> tokenInfoResult = verifier.verifySwt(swt, reqPath, jwkServiceIds, swtClientId, swtClientSecret);
                 if(tokenInfoResult.isFailure()) {
                     // return error status to the user.
@@ -273,7 +271,6 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                 HeaderMap headerMap = exchange.getRequestHeaders();
                 String swtClientId = headerMap.getFirst(config.getSwtClientIdHeader());
                 String swtClientSecret = headerMap.getFirst(config.getSwtClientSecretHeader());
-                if(logger.isTraceEnabled()) logger.trace("header swtClientId = " + swtClientId + ", header swtClientSecret = " + StringUtils.maskHalfString(swtClientSecret));
                 Result<TokenInfo> scopeTokenInfo = swtVerifier.verifySwt(scopeSwt, reqPath, jwkServiceIds, swtClientId, swtClientSecret);
                 if(scopeTokenInfo.isFailure()) {
                     return scopeTokenInfo.getError();
@@ -317,7 +314,6 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
 
             // get the swt token from the X-Scope-Token header in this case and allow the verification done with the secondary token.
             returnToken = headerMap.getFirst(HttpStringConstants.SCOPE_TOKEN);
-
         }
         return returnToken;
     }
