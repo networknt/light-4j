@@ -1,6 +1,7 @@
 package com.networknt.router.middleware;
 
 import com.networknt.config.Config;
+import com.networknt.config.ConfigException;
 import com.networknt.config.schema.BooleanField;
 import com.networknt.config.schema.ConfigSchema;
 import com.networknt.config.schema.MapField;
@@ -123,9 +124,9 @@ public class ServiceDictConfig {
                 if(s.startsWith("{")) {
                     // json map
                     try {
-                        mapping = Config.getInstance().getMapper().readValue(s, Map.class);
+                        rawMapping = Config.getInstance().getMapper().readValue(s, Map.class);
                     } catch (tools.jackson.core.JacksonException e) {
-                        logger.error("IOException:", e);
+                        throw new ConfigException("Invalid JSON in serviceDict mapping");
                     }
                 } else {
                     Map<String, String> map = new LinkedHashMap<>();
@@ -138,7 +139,7 @@ public class ServiceDictConfig {
             } else if (mappedConfig.get(MAPPING) instanceof Map) {
                 rawMapping = (Map<String, String>) mappedConfig.get(MAPPING);
             } else {
-                logger.error("mapping is the wrong type. Only JSON string and YAML map are supported.");
+                throw new ConfigException("serviceDict mapping must be a string or map");
             }
             // convert the mapping to internal format.
             mapping = new HashMap<>();
