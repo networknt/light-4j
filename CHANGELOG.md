@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- Cached JWT claims and JWKs are used only by the verifier and client configuration that stored them, so a reload of `security.yml` or `client.yml` verifies tokens again and fetches keys again. With multiple OAuth servers, cached claims are reused only for the same service ID list. Keys in the `jwt` and `jwk` caches have a new format. See [#2921](https://github.com/networknt/light-4j/issues/2921) and [#2933](https://github.com/networknt/light-4j/issues/2933).
+
+- With multiple OAuth servers, JWT and simple JWT verification validate every configured service ID before using cached claims or fetching keys. Empty service lists use the request path. YAML `sjwkServiceIds` lists work independently of `jwkServiceIds`. See [#2925](https://github.com/networknt/light-4j/issues/2925) and [#2927](https://github.com/networknt/light-4j/issues/2927).
+
+- With multiple OAuth servers, JWT claims are cached only when the policy specifies both a path prefix and a non-empty service ID list. Requests that select a server by path verify against that server on each request.
+- JWT verification shares on-demand JWK lookups per configured server and verifier for five seconds. After any failed refresh, the next lookup can retry after one second. The previous set remains usable for at most ten seconds from its successful fetch. Outages can delay discovery of rotated keys. Single-server configurations use the key ID alone for cache lookups even when a service list is supplied. Each key is cached only for its supplying service. Unknown JWK service IDs now raise a configuration error. See [http-client #75](https://github.com/networknt/http-client/issues/75).
+
 - SWT introspection now uses the request path for an empty service ID list and reports unknown service IDs instead of sending tokens to the default server. See [#2917](https://github.com/networknt/light-4j/issues/2917).
 
 - SWT introspection now applies client credentials from headers only to the current request. Concurrent and subsequent requests keep their own credentials. See [#2914](https://github.com/networknt/light-4j/issues/2914).

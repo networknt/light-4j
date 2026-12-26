@@ -272,6 +272,23 @@ public class UnifiedSecurityConfig {
         }
     }
 
+    private static List<String> jwkServiceIds(Object setting, String name) {
+        if (setting instanceof String text) {
+            String ids = text.trim();
+            try {
+                setting = ids.startsWith("[")
+                        ? Config.getInstance().getMapper().readValue(ids, new TypeReference<List<String>>() {})
+                        : Arrays.asList(ids.split(","));
+            } catch (Exception _) {
+                throw new ConfigException("Could not parse " + name + " as a list of strings.");
+            }
+        }
+        if (setting instanceof List<?> ids && ids.stream().allMatch(String.class::isInstance)) {
+            return ids.stream().map(String.class::cast).map(String::trim).filter(id -> !id.isEmpty()).toList();
+        }
+        throw new ConfigException(name + " must be a list of strings.");
+    }
+
     public static List<UnifiedPathPrefixAuth> populatePathPrefixAuths(List<Map<String, Object>> values) {
         List<UnifiedPathPrefixAuth> pathPrefixAuths = new ArrayList<>();
         for(Map<String, Object> value: values) {
@@ -286,43 +303,11 @@ public class UnifiedSecurityConfig {
             if (hmacProfile != null && !(hmacProfile instanceof String))
                 throw new ConfigException(HMAC_PROFILE + " must be a string value.");
             unifiedPathPrefixAuth.setHmacProfile((String) hmacProfile);
-            Object jwkIds = value.get(JWK_SERVICE_IDS);
-            if(jwkIds instanceof String) {
-                String s = (String)value.get(JWK_SERVICE_IDS);
-                if(s.startsWith("[")) {
-                    // json format
-                    try {
-                        unifiedPathPrefixAuth.setJwkServiceIds(Config.getInstance().getMapper().readValue(s, new TypeReference<List<String>>() {}));
-                    } catch (Exception e) {
-                        logger.error("could not parse the jwkServiceIds json with a list of strings.", e);
-                        throw new ConfigException("could not parse the jwkServiceIds json with a list of strings.");
-                    }
-                } else {
-                    // comma separated
-                    unifiedPathPrefixAuth.setJwkServiceIds(Arrays.asList(s.split("\\s*,\\s*")));
-                }
-            } else if(jwkIds instanceof List ) {
-                // it must be a json array.
-                unifiedPathPrefixAuth.setJwkServiceIds((List)jwkIds);
+            if (value.get(JWK_SERVICE_IDS) != null) {
+                unifiedPathPrefixAuth.setJwkServiceIds(jwkServiceIds(value.get(JWK_SERVICE_IDS), JWK_SERVICE_IDS));
             }
-            Object sjwkIds = value.get(SJWK_SERVICE_IDS);
-            if(sjwkIds instanceof String) {
-                String s = (String)value.get(SJWK_SERVICE_IDS);
-                if(s.startsWith("[")) {
-                    // json format
-                    try {
-                        unifiedPathPrefixAuth.setSjwkServiceIds(Config.getInstance().getMapper().readValue(s, new TypeReference<List<String>>() {}));
-                    } catch (Exception e) {
-                        logger.error("could not parse the sjwkServiceIds json with a list of strings.", e);
-                        throw new ConfigException("could not parse the sjwkServiceIds json with a list of strings.");
-                    }
-                } else {
-                    // comma separated
-                    unifiedPathPrefixAuth.setSjwkServiceIds(Arrays.asList(s.split("\\s*,\\s*")));
-                }
-            } else if(jwkIds instanceof List ) {
-                // it must be a json array.
-                unifiedPathPrefixAuth.setSjwkServiceIds((List)sjwkIds);
+            if (value.get(SJWK_SERVICE_IDS) != null) {
+                unifiedPathPrefixAuth.setSjwkServiceIds(jwkServiceIds(value.get(SJWK_SERVICE_IDS), SJWK_SERVICE_IDS));
             }
             Object swtIds = value.get(SWT_SERVICE_IDS);
             if(swtIds instanceof String) {
