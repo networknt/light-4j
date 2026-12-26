@@ -124,6 +124,52 @@ class UnifiedSecurityPolicyTest {
     }
 
     @ParameterizedTest
+    @ValueSource(strings = {"jwt", "swt"})
+    void seesAReloadedSecurityConfig(String path) throws Exception {
+        if (path.equals("jwt")) {
+            handlers.put(path, new AbstractJwtVerifyHandler() {
+                // The concrete handlers load the config when they are constructed.
+                {
+                    config = SecurityConfig.load();
+                    jwtVerifier = new JwtVerifier(config);
+                }
+                public boolean isSkipAuth(HttpServerExchange exchange) { return false; }
+                public Status handleJwt(HttpServerExchange exchange, String prefix, String uri, List<String> ids) {
+                    return null;
+                }
+            });
+        } else {
+            handlers.put(path, new AbstractSwtVerifyHandler() {
+                // The concrete handlers load the config when they are constructed.
+                {
+                    config = SecurityConfig.load();
+                    swtVerifier = new SwtVerifier(config);
+                }
+                public List<String> getSpecScopes(HttpServerExchange exchange, Map<String, Object> audit) { return List.of(); }
+                public Status handleSwt(HttpServerExchange exchange, String uri, List<String> ids) { return null; }
+            });
+        }
+        String key = path.equals("jwt") ? "enableVerifyJwt" : "enableVerifySwt";
+        Config config = Config.getInstance();
+        try {
+            Object previous = null;
+            for (boolean enabled : new boolean[] {false, true, false}) {
+                config.clearConfigCache(SecurityConfig.CONFIG_NAME);
+                config.putInConfigCache(SecurityConfig.CONFIG_NAME, new HashMap<>(Map.of(key, enabled, "jwt", Map.of("clockSkewInSeconds", 60))));
+                Status status = unified.verifyUnifiedSecurity(request(path, credentials(path)));
+                assertEquals(enabled ? null : "ERR10065", status == null ? null : status.getCode());
+                // The verifier is rebuilt from the reloaded config, so changed verification settings apply too.
+                Object rebuilt = path.equals("jwt")
+                        ? AbstractJwtVerifyHandler.jwtVerifier : AbstractSwtVerifyHandler.swtVerifier;
+                assertNotSame(previous, rebuilt);
+                previous = rebuilt;
+            }
+        } finally {
+            config.clearConfigCache(SecurityConfig.CONFIG_NAME);
+        }
+    }
+
+    @ParameterizedTest
     @ValueSource(strings = {"enabled", "disabled", "missing"})
     void rejectsBasicBeforeHandlerLookup(String registration) throws Exception {
         if (registration.equals("disabled")) register(false);
