@@ -21,6 +21,8 @@
 
 ### Upgrading unified security
 
+- If you customize `status.yml`, replace the descriptions for `ERR10079`, `ERR10080` and `ERR10081` with the new text from the bundled file. These statuses no longer receive formatting arguments, so old `%s` placeholders appear literally. See [#2918](https://github.com/networknt/light-4j/issues/2918).
+
 - Check every entry in `swtServiceIds` against `client.yml` before upgrading. With multiple auth servers enabled, an unknown ID anywhere in the list prevents all introspection for that request, even if an earlier server would accept the token. Blank entries are ignored. If no IDs remain, the request uses `pathPrefixServices`. See [#2917](https://github.com/networknt/light-4j/issues/2917).
 
 - Anonymous prefixes now match whole path segments. `/health` allows `/health` and `/health/live`, but `/healthcare` needs its own rule. Blank settings and empty entries such as the first item in `,/health` no longer make every path anonymous. A trailing slash still matches descendants, and `/` still permits every path.

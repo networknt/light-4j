@@ -17,6 +17,7 @@ import org.slf4j.LoggerFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.StringJoiner;
 
 /**
  * This is common part the simple web token verification class. It will be called by the UnifiedSecurityHandler
@@ -93,6 +94,25 @@ public class SwtVerifier extends TokenVerifier {
         return serviceId;
     }
 
+    private static String safeOAuthError(String error) {
+        return switch (error) {
+            case "invalid_client", "invalid_request", "invalid_token", "unauthorized_client",
+                 "invalid_grant", "unsupported_grant_type", "invalid_scope", "insufficient_scope",
+                 "server_error", "temporarily_unavailable", "unsupported_token_type" -> error;
+            default -> "unrecognized error";
+        };
+    }
+
+    private static String exceptionTypes(Throwable error) {
+        StringJoiner types = new StringJoiner(" > ");
+        // Bound traversal even if an exception has a cyclic cause chain.
+        for (int depth = 0; error != null && depth < 8; depth++) {
+            types.add(error.getClass().getSimpleName());
+            error = error.getCause();
+        }
+        return types.toString();
+    }
+
     private Result<TokenInfo> inspectToken(String swt, AuthServerConfig authServerConfig,
                                            String clientId, String clientSecret) {
         TokenIntrospectionRequest introspectionRequest = new TokenIntrospectionRequest(swt, authServerConfig);
@@ -117,6 +137,8 @@ public class SwtVerifier extends TokenVerifier {
                 TokenInfo tokenInfo = JsonMapper.fromJson(result.getResult(), TokenInfo.class);
                 if(tokenInfo.getError() != null) {
                     // An endpoint can echo the submitted token in either error field.
+                    logger.error("Token introspection rejected by {}: {}", introspectionRequest.getServerUrl(),
+                            safeOAuthError(tokenInfo.getError()));
                     return Failure.of(new Status(TOKEN_INFO_ERROR));
                 } else if(!tokenInfo.isActive()){
                     // token expired already.
@@ -130,7 +152,7 @@ public class SwtVerifier extends TokenVerifier {
             // Exception messages and causes can contain the raw response.
             Status status = new Status(OAUTH_INTROSPECTION_ERROR);
             logger.error("Failed to get token info from {}: {} ({})", introspectionRequest.getServerUrl(),
-                    status, e.getClass().getSimpleName());
+                    status, exceptionTypes(e));
             return Failure.of(status);
         }
     }
