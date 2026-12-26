@@ -1,5 +1,6 @@
 package com.networknt.rule;
 
+import com.networknt.utility.ConfigUtils;
 import com.networknt.utility.Constants;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -254,6 +255,31 @@ public class MultiThreadRuleExecutor implements RuleExecutor {
         }
     }
 
+    private static Object endpointAssignment(Map<String, Object> endpoints, String endpoint) {
+        if (endpoint == null) {
+            return null;
+        }
+        Object exact = endpoints.get(endpoint);
+        if (exact != null || endpoints.containsKey(endpoint)) {
+            return exact;
+        }
+
+        int separator = endpoint.lastIndexOf(ConfigUtils.DELIMITOR);
+        if (separator < 0 || separator == endpoint.length() - 1) {
+            return null;
+        }
+        // Include the delimiter so a parent path cannot authorize a child endpoint.
+        String path = endpoint.substring(0, separator + 1);
+        String method = endpoint.substring(separator + 1);
+        for (var entry : endpoints.entrySet()) {
+            String key = entry.getKey();
+            if (key != null && key.startsWith(path) && method.equalsIgnoreCase(key.substring(path.length()))) {
+                return entry.getValue();
+            }
+        }
+        return null;
+    }
+
     @Override
     public Map<String, Object> executeRules(String serviceEntry, String ruleType, Map<String, Object> objMap) {
         checkConfigReload();
@@ -264,7 +290,7 @@ public class MultiThreadRuleExecutor implements RuleExecutor {
             return null;
         }
 
-        Map<String, Object> rulesConfig = (Map<String, Object>) endpointRules.get(serviceEntry);
+        Map<String, Object> rulesConfig = (Map<String, Object>) endpointAssignment(endpointRules, serviceEntry);
         if (rulesConfig == null) {
             if (logger.isDebugEnabled()) logger.debug("No rules found for serviceEntry: {}", serviceEntry);
             return null;

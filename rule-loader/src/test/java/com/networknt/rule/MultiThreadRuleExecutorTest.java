@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.lang.reflect.Field;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -31,6 +32,39 @@ public class MultiThreadRuleExecutorTest {
                 throws RuleEngineException {
             resultMap.put("legacyActionId", actionId);
             resultMap.put("legacyResolvedValue", actionValues.iterator().next().getResolvedValue());
+        }
+    }
+
+    @Test
+    void endpointMethodUsesExactKeyThenFirstCaseInsensitiveMatch() throws Exception {
+        RuleEngine engine = Mockito.mock(RuleEngine.class);
+        Mockito.when(engine.executeRule(eq("deny"), anyMap())).thenReturn(Map.of(RuleConstants.RESULT, false));
+        Mockito.when(engine.executeRule(eq("allow"), anyMap())).thenReturn(Map.of(RuleConstants.RESULT, true));
+        var executor = new MultiThreadRuleExecutor(Map.of(), engine);
+        var endpoints = new LinkedHashMap<String, Object>();
+        endpoints.put("/v1/accounts@GET", Map.of("req-acc", List.of("deny")));
+        endpoints.put("/v1/accounts@get", Map.of("req-acc", List.of("allow")));
+        executor.setEndpointRules(endpoints);
+
+        Assertions.assertEquals(Map.of(RuleConstants.RESULT, true),
+                executor.executeRules("/v1/accounts@get", "req-acc", new HashMap<>()));
+        Assertions.assertEquals(Map.of(RuleConstants.RESULT, false),
+                executor.executeRules("/v1/accounts@GeT", "req-acc", new HashMap<>()));
+        executor.setEndpointRules(endpoints.reversed());
+        Assertions.assertEquals(Map.of(RuleConstants.RESULT, true),
+                executor.executeRules("/v1/accounts@GeT", "req-acc", new HashMap<>()));
+
+        executor.setEndpointRules(Map.of("/v1/accounts@gEt", Map.of("req-acc", List.of("deny"))));
+        Assertions.assertEquals(Map.of(RuleConstants.RESULT, false),
+                executor.executeRules("/v1/accounts@GET", "req-acc", new HashMap<>()));
+    }
+
+    @Test
+    void endpointFallbackRequiresSameWholePathAndMethod() {
+        var executor = new MultiThreadRuleExecutor(Map.of(), Mockito.mock(RuleEngine.class));
+        executor.setEndpointRules(Map.of("/v1@GET", Map.of("req-acc", List.of("deny"))));
+        for (String endpoint : List.of("/v1@post", "/V1@get", "/v1/accounts@get", "/v1", "/v1@")) {
+            Assertions.assertNull(executor.executeRules(endpoint, "req-acc", new HashMap<>()), endpoint);
         }
     }
 

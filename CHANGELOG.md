@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- Access-control rules (`req-acc`) in `rule.endpointRules` now match methods regardless of case, including MCP tool endpoints. Paths must still match in full, including case. An exact key wins, followed by the first configured key differing only in method case. See [#2948](https://github.com/networknt/light-4j/issues/2948).
+  **Before upgrading**, review previously skipped rules and duplicate method spellings. With `defaultDeny: false`, a matching rule can now deny a previously allowed request. With `defaultDeny: true`, a matching rule can now allow a previously denied request.
+
 - HTTP methods in `rule.endpointRules` now match regardless of case for request and response transformers, response filters and MCP response filter lookups. Keys missing a method are logged and skipped. See [#2945](https://github.com/networknt/light-4j/issues/2945).
   **Before upgrading**, check for duplicate keys differing only in method case and overlapping path prefixes. Previously skipped rules can now run. The first matching prefix wins, so listing `/v1@POST` before `/v1/pets@post` can prevent pet validation from running. List the most specific path first.
 
