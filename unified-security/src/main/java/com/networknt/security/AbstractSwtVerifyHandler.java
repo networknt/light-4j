@@ -109,8 +109,6 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
         HeaderMap headerMap = exchange.getRequestHeaders();
         String authorization = headerMap.getFirst(Headers.AUTHORIZATION);
 
-        if (logger.isTraceEnabled() && authorization != null && authorization.length() > 10)
-            logger.trace("Authorization header = " + authorization.substring(0, 10));
         // if an empty authorization header or a value length less than 6 ("Basic "), return an error
         if(authorization == null ) {
             Status status = new Status(STATUS_MISSING_AUTH_TOKEN);
@@ -124,8 +122,6 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
             authorization = this.getScopeToken(authorization, headerMap);
             String swt = SwtVerifier.getTokenFromAuthorization(authorization);
             if (swt != null) {
-                if (logger.isTraceEnabled())
-                    logger.trace("parsed swt from authorization = " + swt.substring(0, 10));
                 String swtClientId = headerMap.getFirst(config.getSwtClientIdHeader());
                 String swtClientSecret = headerMap.getFirst(config.getSwtClientSecretHeader());
                 if(logger.isTraceEnabled()) logger.trace("header swtClientId = " + swtClientId + ", header swtClientSecret = " + StringUtils.maskHalfString(swtClientSecret));
@@ -273,8 +269,6 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
      */
     protected Status hasValidSecondaryScopes(HttpServerExchange exchange, String scopeSwt, List<String> secondaryScopes, String reqPath, List<String> jwkServiceIds, Map<String, Object> auditInfo) {
         if (scopeSwt != null) {
-            if (logger.isTraceEnabled())
-                logger.trace("start verifying scope token = " + scopeSwt.substring(0, 10));
             try {
                 HeaderMap headerMap = exchange.getRequestHeaders();
                 String swtClientId = headerMap.getFirst(config.getSwtClientIdHeader());
@@ -291,9 +285,8 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                     auditInfo.put(Constants.SCOPE_CLIENT_ID_STRING, tokenInfo.getClientId());
                 }
             } catch (Exception e) {
-                // only the ClientException is possible here.
-                logger.error("Exception", e);
-                return new Status(STATUS_CLIENT_EXCEPTION, e.getMessage());
+                logger.error("Scope token verification failed: {}", e.getClass().getSimpleName());
+                return new Status(STATUS_CLIENT_EXCEPTION, "Scope token verification failed");
             }
         }
         return null;
@@ -325,8 +318,6 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
             // get the swt token from the X-Scope-Token header in this case and allow the verification done with the secondary token.
             returnToken = headerMap.getFirst(HttpStringConstants.SCOPE_TOKEN);
 
-            if (logger.isTraceEnabled() && returnToken != null && returnToken.length() > 10)
-                logger.trace("The replaced authorization from X-Scope-Token header = " + returnToken.substring(0, 10));
         }
         return returnToken;
     }

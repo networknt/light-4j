@@ -1,5 +1,11 @@
 package com.networknt.security;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.networknt.client.oauth.OauthHelper;
+import com.networknt.monad.Success;
 import com.networknt.client.AuthServerConfig;
 import com.networknt.client.ClientConfig;
 import com.networknt.config.Config;
@@ -28,6 +34,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mockStatic;
 
 @Isolated
 class SwtCredentialIsolationTest {
@@ -101,6 +110,45 @@ class SwtCredentialIsolationTest {
 
     private void verify(String token, List<String> services, String id, String secret) {
         assertTrue(verifier.verifySwt(token, "/orders/1", services, id, secret).isSuccess());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"ERR10079", "ERR10080", "ERR10081"})
+    void introspectionFailuresKeepTokensOutOfLogsAndResponses(String code) {
+        configureClient(true);
+        String token = "private-swt-fixture";
+        var logger = (Logger) org.slf4j.LoggerFactory.getLogger(SwtVerifier.class);
+        var originalLevel = logger.getLevel();
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        logger.setLevel(Level.TRACE);
+        try (var oauth = mockStatic(OauthHelper.class)) {
+            var request = oauth.when(() -> OauthHelper.getIntrospection(eq(token), any()));
+            if ("ERR10079".equals(code)) {
+                request.thenThrow(new IllegalStateException(token));
+            } else if ("ERR10080".equals(code)) {
+                request.thenReturn(Success.of("{\"error\":\"invalid_token\",\"error_description\":\"" + token + "\"}"));
+            } else {
+                request.thenReturn(Success.of("{\"active\":false,\"sub\":\"" + token + "\"}"));
+            }
+            var result = verifier.verifySwt(token, "/orders/1", null, null, null);
+            assertTrue(result.isFailure());
+            var status = result.getError();
+            assertEquals(code, status.getCode());
+            assertFalse(status.getDescription().contains(token));
+            assertFalse(status.getDescription().contains("%s"));
+            assertFalse(status.toString().contains(token));
+            assertFalse(events.list.isEmpty());
+            for (var event : events.list) {
+                assertFalse(event.getFormattedMessage().contains(token));
+                assertNull(event.getThrowableProxy());
+            }
+        } finally {
+            logger.detachAppender(events);
+            logger.setLevel(originalLevel);
+            events.stop();
+        }
     }
 
     private void assertCredentials(String token, String credentials) {
