@@ -145,14 +145,26 @@ class UnifiedSecurityReloadTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"false, false", "false, true", "true, true"})
-    void failedKeyReloadDoesNotBlockOrRetryEveryRequest(boolean multipleServers, boolean changeConfig) throws Exception {
+    @CsvSource({"empty,false", "empty,true", "malformed,false", "unavailable,false", "multiple,false"})
+    void keyReloadHandlesBootstrapFailures(String scenario, boolean changeConfig) throws Exception {
         var originalClient = ClientConfig.get().getMappedConfig();
         var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         var key = RsaJwkGenerator.generateJwk(2048);
         key.setKeyId("reload-test");
         String validKeys = "{\"keys\":[" + key.toJson(JsonWebKey.OutputControlLevel.PUBLIC_ONLY) + "]}";
-        String invalidKeys = changeConfig ? "invalid" : "{\"keys\":[]}";
+        boolean multipleServers = scenario.equals("multiple");
+        String invalidKeys = scenario.equals("empty") ? "{\"keys\":[]}" : "Service unavailable";
+        var healthy = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var healthyCalls = new AtomicInteger();
+        healthy.createContext("/keys", request -> {
+            try (request) {
+                healthyCalls.incrementAndGet();
+                byte[] body = validKeys.getBytes(StandardCharsets.UTF_8);
+                request.sendResponseHeaders(200, body.length);
+                request.getResponseBody().write(body);
+            }
+        });
+        healthy.start();
         var calls = new AtomicInteger();
         var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
@@ -163,7 +175,7 @@ class UnifiedSecurityReloadTest {
                 if (!release.await(10, TimeUnit.SECONDS)) return;
                 byte[] body = (count == 1 ? invalidKeys : validKeys).getBytes(StandardCharsets.UTF_8);
                 request.getResponseHeaders().set("Content-Type", "application/json");
-                request.sendResponseHeaders(200, body.length);
+                request.sendResponseHeaders(scenario.equals("unavailable") || multipleServers ? 503 : 200, body.length);
                 request.getResponseBody().write(body);
             } catch (InterruptedException _) {
                 Thread.currentThread().interrupt();
@@ -175,7 +187,9 @@ class UnifiedSecurityReloadTest {
             client.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
             var endpoint = Map.of("server_url", "http://127.0.0.1:" + server.getAddress().getPort(),
                     "uri", "/keys", "enableHttp2", false);
-            var keys = multipleServers ? Map.of("serviceIdAuthServers", Map.of("test-service", endpoint)) : endpoint;
+            var other = Map.of("server_url", "http://127.0.0.1:" + healthy.getAddress().getPort(),
+                    "uri", "/keys", "enableHttp2", false);
+            var keys = multipleServers ? Map.of("serviceIdAuthServers", Map.of("down", endpoint, "up", other)) : endpoint;
             client.put("oauth", Map.of("multipleAuthServers", multipleServers, "token", Map.of("key", keys)));
             cache.clearConfigCache(ClientConfig.CONFIG_NAME);
             cache.putInConfigCache(ClientConfig.CONFIG_NAME, client);
@@ -189,6 +203,7 @@ class UnifiedSecurityReloadTest {
             });
             var settings = new HashMap<>(original);
             settings.put("enableVerifyJwt", true);
+            settings.put("skipPathPrefixes", List.of("/health"));
             settings.put("bootstrapFromKeyService", true);
             settings.put("jwt", Map.of("keyResolver", "JsonWebKeySet"));
             cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
@@ -197,11 +212,23 @@ class UnifiedSecurityReloadTest {
             var first = pool.submit(() -> verify("jwt"));
             try {
                 assertTrue(started.await(5, TimeUnit.SECONDS));
+                assertHealthSkipped();
                 assertEquals(503, pool.submit(() -> verify("jwt")).get(2, TimeUnit.SECONDS).getStatusCode());
             } finally {
                 release.countDown();
             }
-            assertEquals(503, first.get(5, TimeUnit.SECONDS).getStatusCode());
+            Status result = first.get(5, TimeUnit.SECONDS);
+            if (!scenario.equals("empty")) {
+                assertNull(result);
+                assertNull(verify("jwt"));
+                assertNotSame(previous, AbstractJwtVerifyHandler.jwtVerifier);
+                assertEquals(multipleServers ? 1 : 0, healthyCalls.get());
+                assertEquals(1, calls.get());
+                return;
+            }
+            assertEquals(503, result.getStatusCode());
+            assertHealthSkipped();
+            assertThrows(IllegalStateException.class, UnifiedSecurityHandler::new);
             assertEquals(503, verify("jwt").getStatusCode());
             assertEquals(1, calls.get());
             assertSame(previous, AbstractJwtVerifyHandler.jwtVerifier);
@@ -218,10 +245,24 @@ class UnifiedSecurityReloadTest {
             assertNull(verify("jwt"));
             assertEquals(2, calls.get());
         } finally {
+            healthy.stop(0);
             server.stop(0);
             cache.clearConfigCache(ClientConfig.CONFIG_NAME);
             cache.putInConfigCache(ClientConfig.CONFIG_NAME, originalClient);
         }
+    }
+
+    private static void assertHealthSkipped() throws Exception {
+        var standalone = new AbstractJwtVerifyHandler() {
+            @Override
+            public boolean isSkipAuth(HttpServerExchange exchange) {
+                return config.getSkipPathPrefixes().contains(exchange.getRequestPath());
+            }
+        };
+        var calls = new AtomicInteger();
+        standalone.next = exchange -> calls.incrementAndGet();
+        standalone.handleRequest(new HttpServerExchange(null).setRequestPath("/health"));
+        assertEquals(1, calls.get());
     }
 
     @Test

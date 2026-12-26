@@ -55,31 +55,44 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
         }
     }
 
+    // REST and hybrid skip checks read this inherited field, even when keys are unavailable.
+    private static SecurityConfig currentConfig() {
+        SecurityConfig current = SecurityConfig.load();
+        if (config != current) {
+            synchronized (AbstractJwtVerifyHandler.class) {
+                config = SecurityConfig.load();
+                return config;
+            }
+        }
+        return current;
+    }
+
     static JwtVerifier currentVerifier() {
         return currentVerifier(System::nanoTime);
     }
 
     // A null result means verification is temporarily unavailable. Never fall back to old keys.
     static JwtVerifier currentVerifier(LongSupplier clock) {
-        SecurityConfig current = SecurityConfig.load();
-        if (config == current && jwtVerifier != null) return jwtVerifier;
+        SecurityConfig current = currentConfig();
+        JwtVerifier active = jwtVerifier;
+        if (active != null && active.settings == current) return active;
         if (!rebuilding.compareAndSet(false, true)) return null;
         try {
-            current = SecurityConfig.load();
-            if (config == current && jwtVerifier != null) return jwtVerifier;
+            current = currentConfig();
+            active = jwtVerifier;
+            if (active != null && active.settings == current) return active;
             if (failure != null && failure.coolingDown(current, clock.getAsLong())) return null;
 
             JwtVerifier replacement;
             try {
-                replacement = new JwtVerifier(current, true);
+                replacement = new JwtVerifier(current);
             } catch (RuntimeException e) {
                 failure = new FailedReload(current, clock.getAsLong());
-                logger.error("JWT verifier initialization failed ({}). Retrying in 30 seconds.", e.getClass().getSimpleName());
+                logger.error("JWT verifier initialization failed. Retrying in 30 seconds.", e);
                 return null;
             }
             if (SecurityConfig.load() != current) return null;
             jwtVerifier = replacement;
-            config = current;
             failure = null;
             return replacement;
         } finally {
@@ -90,11 +103,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
     @Override
     @SuppressWarnings("unchecked")
     public void handleRequest(final HttpServerExchange exchange) throws Exception {
-        if (currentVerifier() == null) {
-            setExchangeStatus(exchange, new Status(VERIFIER_UNAVAILABLE));
-            exchange.endExchange();
-            return;
-        }
+        currentConfig();
         if (logger.isDebugEnabled())
             logger.debug("JwtVerifyHandler.handleRequest starts.");
 
@@ -104,6 +113,11 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
             return;
         }
 
+        if (currentVerifier() == null) {
+            setExchangeStatus(exchange, new Status(VERIFIER_UNAVAILABLE));
+            exchange.endExchange();
+            return;
+        }
         String reqPath = exchange.getRequestPath();
         // only UnifiedSecurityHandler will have the jwkServiceIds as the third parameter.
         Status status = handleJwt(exchange, null, reqPath, null);
