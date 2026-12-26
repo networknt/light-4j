@@ -131,6 +131,19 @@ class SwtCredentialIsolationTest {
                 Map.of("prefix", "/orders", "swt", true, "swtServiceIds", ids))).getFirst().getSwtServiceIds();
     }
 
+    @Test
+    void parsesJsonServiceIdsAfterWhitespace() {
+        assertEquals(List.of("orders-auth"), parseIds(" \n [\"orders-auth\"]"));
+    }
+
+    @Test
+    void rejectsInvalidServiceIdSettings() {
+        for (Object setting : List.of(42, List.of("orders-auth", 42))) {
+            var error = assertThrows(ConfigException.class, () -> parseIds(setting));
+            assertEquals("swtServiceIds must be a list of strings.", error.getMessage());
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"", "   ", " , , ", "[\" \",\"\"]"})
     void blankIdsUsePathMapping(String ids) {

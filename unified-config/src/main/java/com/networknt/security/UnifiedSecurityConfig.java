@@ -272,7 +272,7 @@ public class UnifiedSecurityConfig {
         }
     }
 
-    private static List<String> jwkServiceIds(Object setting, String name) {
+    private static List<String> parseServiceIds(Object setting, String name) {
         if (setting instanceof String text) {
             String ids = text.trim();
             try {
@@ -304,29 +304,13 @@ public class UnifiedSecurityConfig {
                 throw new ConfigException(HMAC_PROFILE + " must be a string value.");
             unifiedPathPrefixAuth.setHmacProfile((String) hmacProfile);
             if (value.get(JWK_SERVICE_IDS) != null) {
-                unifiedPathPrefixAuth.setJwkServiceIds(jwkServiceIds(value.get(JWK_SERVICE_IDS), JWK_SERVICE_IDS));
+                unifiedPathPrefixAuth.setJwkServiceIds(parseServiceIds(value.get(JWK_SERVICE_IDS), JWK_SERVICE_IDS));
             }
             if (value.get(SJWK_SERVICE_IDS) != null) {
-                unifiedPathPrefixAuth.setSjwkServiceIds(jwkServiceIds(value.get(SJWK_SERVICE_IDS), SJWK_SERVICE_IDS));
+                unifiedPathPrefixAuth.setSjwkServiceIds(parseServiceIds(value.get(SJWK_SERVICE_IDS), SJWK_SERVICE_IDS));
             }
-            Object swtIds = value.get(SWT_SERVICE_IDS);
-            if(swtIds instanceof String) {
-                String s = (String)value.get(SWT_SERVICE_IDS);
-                if(s.startsWith("[")) {
-                    // json format
-                    try {
-                        unifiedPathPrefixAuth.setSwtServiceIds(Config.getInstance().getMapper().readValue(s, new TypeReference<List<String>>() {}));
-                    } catch (Exception e) {
-                        logger.error("could not parse the swtServiceIds json with a list of strings.", e);
-                        throw new ConfigException("could not parse the swtServiceIds json with a list of strings.");
-                    }
-                } else {
-                    // comma separated
-                    unifiedPathPrefixAuth.setSwtServiceIds(Arrays.asList(s.split("\\s*,\\s*")));
-                }
-            } else if(swtIds instanceof List ) {
-                // it must be a json array.
-                unifiedPathPrefixAuth.setSwtServiceIds((List)swtIds);
+            if (value.get(SWT_SERVICE_IDS) != null) {
+                unifiedPathPrefixAuth.setSwtServiceIds(parseServiceIds(value.get(SWT_SERVICE_IDS), SWT_SERVICE_IDS));
             }
             pathPrefixAuths.add(unifiedPathPrefixAuth);
         }
