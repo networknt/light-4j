@@ -1,7 +1,10 @@
 package com.networknt.security;
 
+import com.networknt.cache.CacheManager;
 import com.networknt.client.ClientConfig;
+import com.networknt.client.oauth.OauthHelper;
 import com.networknt.config.Config;
+import com.networknt.config.ConfigException;
 import com.sun.net.httpserver.HttpServer;
 import org.jose4j.jwk.JsonWebKey;
 import org.jose4j.jwk.RsaJsonWebKey;
@@ -26,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.*;
 
 @Isolated
 class JwkRefreshTest {
@@ -142,6 +146,55 @@ class JwkRefreshTest {
     }
 
     @Test
+    void failedRefreshKeepsKnownKeysOnlyUntilTheirOriginalDeadline() throws Exception {
+        var verifier = verifier(false);
+        publish("current");
+        String current = token("current");
+        assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
+        clock.set(TimeUnit.SECONDS.toNanos(5));
+        response = "unavailable";
+        verifier.cacheManager = mock(CacheManager.class);
+        reject(verifier, token("unknown"));
+        assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
+        assertEquals(2, calls.get());
+        verify(verifier.cacheManager, never()).put(anyString(), anyString(), any());
+        clock.set(TimeUnit.SECONDS.toNanos(10));
+        reject(verifier, current);
+        assertEquals(3, calls.get());
+        publish("current");
+        clock.addAndGet(TimeUnit.SECONDS.toNanos(1));
+        assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
+        assertEquals(4, calls.get());
+    }
+
+    @Test
+    void successfulEmptySetRemovesOldKeys() throws Exception {
+        var verifier = verifier(false);
+        publish("current");
+        String current = token("current");
+        assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
+        clock.set(TimeUnit.SECONDS.toNanos(5));
+        response = "{\"keys\":[]}";
+        reject(verifier, current);
+        assertEquals(2, calls.get());
+    }
+
+    @Test
+    void coldFailureRetriesAfterOneSecond() throws Exception {
+        var verifier = verifier(false);
+        response = "unavailable";
+        String current = token("current");
+        reject(verifier, current);
+        publish("current");
+        clock.set(TimeUnit.MILLISECONDS.toNanos(999));
+        reject(verifier, current);
+        assertEquals(1, calls.get());
+        clock.set(TimeUnit.SECONDS.toNanos(1));
+        assertEquals("fixture", verifier.verifyJwt(current, false, true).getSubject());
+        assertEquals(2, calls.get());
+    }
+
+    @Test
     void malformedResponseIsThrottledUntilConfigChanges() throws Exception {
         var verifier = verifier(false);
         response = "unavailable";
@@ -152,6 +205,47 @@ class JwkRefreshTest {
         publish("current");
         assertEquals("fixture", verifier.verifyJwt(token("current"), false, true).getSubject());
         assertEquals(2, calls.get());
+    }
+
+    @Test
+    void runtimeFailureIsThrottled() throws Exception {
+        var verifier = verifier(false);
+        String current = token("current");
+        try (var oauth = mockStatic(OauthHelper.class)) {
+            oauth.when(() -> OauthHelper.getKey(any())).thenThrow(new IllegalStateException("unavailable"));
+            reject(verifier, current);
+            reject(verifier, current);
+            oauth.verify(() -> OauthHelper.getKey(any()), times(1));
+        }
+    }
+
+    @Test
+    void unknownServiceDoesNotUseDefaultKeys() throws Exception {
+        var verifier = verifier(true);
+        String current = token("current");
+        var unknown = List.of("unknown");
+        assertThrows(ConfigException.class, () -> verifier.verifyJwt(current, false, true, null, null, unknown));
+        assertEquals(0, calls.get());
+        assertEquals(0, otherCalls.get());
+    }
+
+    @Test
+    void onlyTheSupplyingServiceCachesTheKey() throws Exception {
+        var verifier = verifier(true);
+        var entries = new HashMap<String, Object>();
+        var manager = mock(CacheManager.class);
+        when(manager.get(eq(JwtVerifier.JWK), anyString())).thenAnswer(call -> entries.get(call.getArgument(1)));
+        doAnswer(call -> entries.put(call.getArgument(1), call.getArgument(2)))
+                .when(manager).put(eq(JwtVerifier.JWK), anyString(), any());
+        verifier.cacheManager = manager;
+        publish("current");
+        String current = token("current");
+        assertEquals("fixture", verifier.verifyJwt(current, false, true, null, null, List.of("first", "other")).getSubject());
+        response = "{\"keys\":[]}";
+        var other = List.of("other");
+        assertThrows(VerificationException.class, () -> verifier.verifyJwt(current, false, true, null, null, other));
+        assertEquals(1, otherCalls.get());
+        assertEquals(List.of("first:current"), List.copyOf(entries.keySet()));
     }
 
     @Test

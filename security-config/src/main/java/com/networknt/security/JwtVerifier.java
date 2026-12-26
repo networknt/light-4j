@@ -543,19 +543,6 @@ public class JwtVerifier extends TokenVerifier {
                     if (jwk == null) {
                         throw new VerificationException("no JWK for kid: " + kid);
                     }
-                    if(requestPathOrJwkServiceIds == null) {
-                        // single jwk setup and kid is the key for the jwk cache.
-                        cacheJwk(jwk, null);
-                    } else if(requestPathOrJwkServiceIds instanceof String) {
-                        // a single request path is passed in.
-                        String serviceId = getServiceIdByRequestPath(clientConfig, (String)requestPathOrJwkServiceIds);
-                        cacheJwk(jwk, serviceId);
-                    } else if(requestPathOrJwkServiceIds instanceof List) {
-                        // called with a list of serviceIds from the UnifiedSecurityHandler.
-                        for(String serviceId: (List<String>)requestPathOrJwkServiceIds) {
-                            cacheJwk(jwk, serviceId);
-                        }
-                    }
                 }
                 logger.debug("Got Json web key set from local cache");
                 List<JsonWebKey> jsonWebKeys = new ArrayList<>();
@@ -690,12 +677,12 @@ public class JwtVerifier extends TokenVerifier {
                     throw new ConfigException("serviceId cannot be identified in client.yml with the requestPath = " + requestPath);
                 }
                 authServerConfig = getJwkConfig(clientConfig, serviceId);
-                jwk = retrieveJwk(kid, authServerConfig);
+                jwk = retrieveJwk(kid, authServerConfig, serviceId);
             } else if (requestPathOrJwkServiceIds instanceof List) {
                 List<String> jwkServiceIds = (List<String>)requestPathOrJwkServiceIds;
                 for(String serviceId: jwkServiceIds) {
                     authServerConfig = getJwkConfig(clientConfig, serviceId);
-                    jwk = retrieveJwk(kid, authServerConfig);
+                    jwk = retrieveJwk(kid, authServerConfig, serviceId);
                     if(jwk != null) break;
                 }
             } else {
@@ -703,41 +690,64 @@ public class JwtVerifier extends TokenVerifier {
             }
         } else {
             // get the jwk from the key section in the client.yml token key.
-            jwk = retrieveJwk(kid, null);
+            jwk = retrieveJwk(kid, null, null);
         }
         return jwk;
     }
 
 
-    private JsonWebKey retrieveJwk(String kid, AuthServerConfig server) {
+    private JsonWebKey retrieveJwk(String kid, AuthServerConfig server, String serviceId) {
+        if (serviceId != null && server == null) {
+            throw new ConfigException("Unknown JWK service ID: " + serviceId);
+        }
         Object source = server != null ? server : ClientConfig.get().getOAuth().getToken().getKey();
         JwkRefresh refresh = jwkRefreshes.computeIfAbsent(source, ignored -> new JwkRefresh());
-        JsonWebKeySet keys = refresh.get(server, nanoTime);
-        if (keys == null) return null;
-        JsonWebKey signingKey = keys.findJsonWebKey(kid, null, SIG, null);
-        return signingKey != null ? signingKey : keys.findJsonWebKey(kid, null, null, null);
+        JwkSnapshot snapshot = refresh.get(server, serviceId, nanoTime);
+        if (snapshot == null) return null;
+        JsonWebKey key = snapshot.keys().findJsonWebKey(kid, null, SIG, null);
+        if (key == null) key = snapshot.keys().findJsonWebKey(kid, null, null, null);
+        // Never extend the fallback deadline through the external cache.
+        if (key != null && snapshot.fresh()) cacheJwk(key, serviceId);
+        return key;
     }
+
+    private record JwkSnapshot(JsonWebKeySet keys, boolean fresh) {}
 
     private static final class JwkRefresh {
         private static final long INTERVAL = TimeUnit.SECONDS.toNanos(5);
+        private static final long RETRY = TimeUnit.SECONDS.toNanos(1);
+        private static final long MAX_AGE = TimeUnit.SECONDS.toNanos(10);
         private long completedAt;
-        private boolean attempted;
-        private JsonWebKeySet keys;
+        private long lastSuccess;
+        private long delay;
+        private JwkSnapshot snapshot;
 
-        // Only requests to this server share the wait. A failed fetch also starts the retry interval.
-        synchronized JsonWebKeySet get(AuthServerConfig server, LongSupplier nanoTime) {
-            if (attempted && nanoTime.getAsLong() - completedAt < INTERVAL) return keys;
+        // Only requests to this server share the wait. Failures never extend the last success.
+        synchronized JwkSnapshot get(AuthServerConfig server, String serviceId, LongSupplier nanoTime) {
+            long now = nanoTime.getAsLong();
+            if (snapshot != null && now - lastSuccess >= MAX_AGE) snapshot = null;
+            if (delay != 0 && now - completedAt < delay) return snapshot;
 
-            TokenKeyRequest request = new TokenKeyRequest(null, true, server);
             try {
-                keys = new JsonWebKeySet(OauthHelper.getKey(request));
-            } catch (JoseException | ClientException e) {
-                keys = null;
-                logger.error("Failed to refresh JWK set ({}): {}", new Status(GET_KEY_ERROR), e.getClass().getSimpleName());
+                TokenKeyRequest request = new TokenKeyRequest(null, true, server);
+                snapshot = new JwkSnapshot(new JsonWebKeySet(OauthHelper.getKey(request)), true);
+            } catch (JoseException | ClientException | RuntimeException e) {
+                snapshot = snapshot == null ? null : new JwkSnapshot(snapshot.keys(), false);
+                logger.error("Failed to refresh JWK set for service {} ({}): {}",
+                        serviceId == null ? "default" : serviceId, new Status(GET_KEY_ERROR), e.getClass().getSimpleName());
+            } finally {
+                completedAt = nanoTime.getAsLong();
             }
-            completedAt = nanoTime.getAsLong();
-            attempted = true;
-            return keys;
+            if (snapshot != null && snapshot.fresh()) {
+                lastSuccess = completedAt;
+                delay = INTERVAL;
+            } else if (snapshot == null || snapshot.keys().getJsonWebKeys().isEmpty() || completedAt - lastSuccess >= MAX_AGE) {
+                snapshot = null;
+                delay = RETRY;
+            } else {
+                delay = Math.clamp(MAX_AGE - (completedAt - lastSuccess), RETRY, INTERVAL);
+            }
+            return snapshot;
         }
     }
 

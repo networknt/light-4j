@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- JWT verification limits on-demand JWK set refreshes to one per configured server per verifier every five seconds, including failed attempts. Keys in the latest response are immediately usable. A newly published key may take up to five seconds to be discovered. See [http-client #75](https://github.com/networknt/http-client/issues/75).
+- JWT verification shares on-demand JWK lookups per configured server and verifier for five seconds. A new key may take up to five seconds to appear. If a refresh fails, the previous set is usable for at most ten seconds from its successful fetch. With no usable keys, failed lookups retry after one second. Each key is cached only for its supplying service. Unknown JWK service IDs now raise a configuration error. See [http-client #75](https://github.com/networknt/http-client/issues/75).
 
 - SWT introspection now applies client credentials from headers only to the current request. Concurrent and subsequent requests keep their own credentials. See [#2914](https://github.com/networknt/light-4j/issues/2914).
 
