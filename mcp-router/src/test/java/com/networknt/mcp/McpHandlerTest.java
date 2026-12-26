@@ -5,6 +5,8 @@ import com.networknt.client.Http2Client;
 import com.networknt.client.simplepool.SimpleConnectionState;
 import com.networknt.config.Config;
 import com.networknt.exception.ClientException;
+import com.networknt.access.AccessControlConfig;
+import com.networknt.rule.MultiThreadRuleExecutor;
 import com.networknt.rule.Rule;
 import com.networknt.rule.RuleConstants;
 import com.networknt.rule.RuleEngine;
@@ -22,6 +24,11 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xnio.OptionMap;
@@ -79,6 +86,42 @@ public class McpHandlerTest {
                     })
                     .build();
             backendServer.start();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CALL,true", "call,true", "CaLl,true", "CALL,false", "call,false", "CaLl,false"})
+    void toolAccessUsesConfiguredRuleInsteadOfMissingRuleDefault(String method, boolean defaultDeny) throws Exception {
+        AccessControlConfig config = AccessControlConfig.load();
+        boolean enabled = config.isEnabled();
+        boolean originalDefault = config.isDefaultDeny();
+        var engine = new RuleEngine(Map.of(), null) {
+            @Override
+            public Map<String, Object> executeRule(String ruleId, Map<String, Object> input) {
+                return Map.of(RuleConstants.RESULT, "allow".equals(ruleId));
+            }
+        };
+        var executor = new MultiThreadRuleExecutor(Map.of(), engine) {};
+        // Choose the opposite of the missing-rule decision so a skipped rule fails the test.
+        executor.setEndpointRules(Map.of("getWeather@" + method,
+                Map.of("req-acc", List.of(defaultDeny ? "allow" : "deny"))));
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            config.setEnabled(true);
+            config.setDefaultDeny(defaultDeny);
+            testRuleExecutor.accessExecutor = executor;
+            HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/mcp"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("""
+                            {"jsonrpc":"2.0","method":"tools/call","params":{"name":"weather","arguments":{}},"id":3}
+                            """))
+                    .build();
+            String body = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(body.contains(defaultDeny ? "temperature" : "Access denied by access control rule"), body);
+        } finally {
+            testRuleExecutor.accessExecutor = null;
+            config.setDefaultDeny(originalDefault);
+            config.setEnabled(enabled);
         }
     }
 
@@ -587,6 +630,7 @@ public class McpHandlerTest {
     }
 
     static class TestRuleExecutor implements RuleExecutor {
+        private volatile RuleExecutor accessExecutor;
         private Map<String, Object> endpointRules = new HashMap<>();
 
         @Override
@@ -611,6 +655,10 @@ public class McpHandlerTest {
 
         @Override
         public Map<String, Object> executeRules(String serviceEntry, String ruleType, Map<String, Object> objMap) {
+            RuleExecutor executor = accessExecutor;
+            if (executor != null) {
+                return executor.executeRules(serviceEntry, ruleType, objMap);
+            }
             Map<String, Object> result = new HashMap<>();
             result.put(RuleConstants.RESULT, true);
             return result;
