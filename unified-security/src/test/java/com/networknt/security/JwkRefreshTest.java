@@ -81,10 +81,12 @@ class JwkRefreshTest {
         String url = "http://127.0.0.1:" + server.getAddress().getPort();
         var first = Map.of("server_url", url, "uri", "/keys", "enableHttp2", false);
         var other = Map.of("server_url", url, "uri", "/other", "enableHttp2", false);
-        var keys = multiple ? Map.of("serviceIdAuthServers", Map.of("first", first, "other", other)) : first;
+        var keys = multiple ? Map.of("server_url", url, "uri", "/default", "enableHttp2", false,
+                "serviceIdAuthServers", Map.of("first", first, "other", other)) : first;
         var client = new HashMap<>(originalClient);
         client.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
-        client.put("pathPrefixServices", Map.of("/first", "first", "/other", "other"));
+        client.put("pathPrefixServices", Map.of("/first", "first", "/other", "other", "/bad", "typo",
+                "/api/a", "first", "/api/b", "other"));
         client.put("oauth", Map.of("multipleAuthServers", multiple, "token", Map.of("key", keys)));
         replace(ClientConfig.CONFIG_NAME, client);
     }
@@ -223,10 +225,56 @@ class JwkRefreshTest {
     void unknownServiceDoesNotUseDefaultKeys() throws Exception {
         var verifier = verifier(true);
         String current = token("current");
-        var unknown = List.of("unknown");
-        assertThrows(ConfigException.class, () -> verifier.verifyJwt(current, false, true, null, null, unknown));
+        publish("current");
+        for (var ids : List.of(List.of("typo"), List.of("first", "typo"))) {
+            var error = assertThrows(ConfigException.class,
+                    () -> verifier.verifyJwt(current, false, true, null, "/first", ids));
+            assertTrue(error.getMessage().contains("typo"));
+        }
         assertEquals(0, calls.get());
         assertEquals(0, otherCalls.get());
+    }
+
+    @Test
+    void cachedClaimsCannotHideAnUnknownService() throws Exception {
+        var verifier = verifier(true);
+        verifier.enableJwtCache = true;
+        var entries = attachCache(verifier, JwtVerifier.JWT);
+        publish("current");
+        String current = token("current");
+        verifier.verifyJwt(current, false, true, "/first", "/first", List.of("first"));
+        assertFalse(entries.isEmpty());
+        var invalid = List.of("first", "typo");
+        var error = assertThrows(ConfigException.class,
+                () -> verifier.verifyJwt(current, false, true, "/first", "/first", invalid));
+        assertTrue(error.getMessage().contains("typo"));
+        assertEquals(1, calls.get());
+    }
+
+    @Test
+    void unknownPathServiceNamesTheMissingIdWithoutContactingDefault() throws Exception {
+        var verifier = verifier(true);
+        String current = token("current");
+        var error = assertThrows(ConfigException.class,
+                () -> verifier.verifyJwt(current, false, true, null, "/bad/orders", null));
+        assertTrue(error.getMessage().contains("typo"));
+        assertEquals(0, calls.get());
+        assertEquals(0, otherCalls.get());
+    }
+
+    @Test
+    void emptyServiceListUsesRequestPathAndItsCache() throws Exception {
+        var verifier = verifier(true);
+        var entries = attachCache(verifier, JwtVerifier.JWK);
+        publish("current");
+        String current = token("current");
+        for (int i = 0; i < 2; i++) {
+            assertEquals("fixture", verifier.verifyJwt(current, false, true, null, "/other/orders", List.of()).getSubject());
+            clock.addAndGet(TimeUnit.SECONDS.toNanos(11));
+        }
+        assertTrue(entries.containsKey("other:current"));
+        assertEquals(1, otherCalls.get());
+        assertEquals(0, calls.get());
     }
 
     private Map<String, Object> attachCache(JwtVerifier verifier, String name) {
@@ -271,6 +319,36 @@ class JwkRefreshTest {
         clock.set(TimeUnit.SECONDS.toNanos(6));
         assertEquals("fixture", verifier.verifyJwt(rotated, false, true).getSubject());
         assertEquals(3, calls.get());
+    }
+
+    @Test
+    void missingServiceListDoesNotShareClaimsAcrossPaths() throws Exception {
+        checkPathSelectedClaims(null);
+    }
+
+    @Test
+    void emptyServiceListDoesNotShareClaimsAcrossPaths() throws Exception {
+        checkPathSelectedClaims(List.of());
+    }
+
+    private void checkPathSelectedClaims(List<String> services) throws Exception {
+        var verifier = verifier(true);
+        verifier.enableJwtCache = true;
+        var entries = attachCache(verifier, JwtVerifier.JWT);
+        publish("current");
+        String current = token("current");
+        var claims = verifier.verifyJwt(current, false, true, "/api", "/api/a", services);
+        assertEquals("fixture", claims.getSubject());
+        response = "{\"keys\":[]}";
+        assertThrows(VerificationException.class,
+                () -> verifier.verifyJwt(current, false, true, "/api", "/api/b", services));
+        assertEquals(1, otherCalls.get());
+        assertTrue(entries.isEmpty());
+
+        // An entry written before an upgrade must also be ignored.
+        entries.put("/api:" + current, claims.toJson());
+        assertThrows(VerificationException.class,
+                () -> verifier.verifyJwt(current, false, true, "/api", "/api/b", services));
     }
 
     @Test
