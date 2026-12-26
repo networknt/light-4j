@@ -23,10 +23,12 @@ import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -196,6 +198,46 @@ class UnifiedSecurityPolicyTest {
             finished.get(10, TimeUnit.SECONDS);
             assertEquals(401, response.statusCode());
             assertEquals(0, calls.get());
+        } finally {
+            server.stop();
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/health/../healthcare", "/health/%2e%2e/healthcare", "/health/.%2E/healthcare",
+            "/health/%252e%252e/healthcare", "/health/..%2fhealthcare", "/health/..%252Fhealthcare",
+            "/health/..%5chealthcare", "/health/..;a=b/healthcare", "/health/..%3ba=b/healthcare",
+            "/health/x/../../healthcare", "/health/./../healthcare", "/health;a=b/../healthcare",
+            "/health/..", "/health/.", "/apikey/../basic"})
+    void dotSegmentsNeverReachNextHandler(String target) throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        unified.setNext(exchange -> calls.incrementAndGet());
+        String response = sendRaw(target);
+        assertTrue(response.startsWith("HTTP/1.1 400 "), response);
+        assertTrue(response.contains("ERR10099"), response);
+        assertEquals(0, calls.get());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/health", "/health/", "/health/.well-known", "/health/...", "/health/v1.2/a..b",
+            "/health/file.txt", "/health/a%20b", "/health/%2Ehidden", "/health/x?next=/../admin", "/health/x;v=1.2"})
+    void ordinaryDotsInPathsAreAllowed(String target) throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        unified.setNext(exchange -> calls.incrementAndGet());
+        assertTrue(sendRaw(target).startsWith("HTTP/1.1 200 "), target);
+        assertEquals(1, calls.get());
+    }
+
+    /** Use a raw socket because HTTP clients can resolve dot segments before sending the request. */
+    private String sendRaw(String target) throws Exception {
+        Undertow server = Undertow.builder().addHttpListener(0, "127.0.0.1").setHandler(unified).build();
+        server.start();
+        try (Socket socket = new Socket()) {
+            socket.connect(server.getListenerInfo().getFirst().getAddress(), 10_000);
+            socket.setSoTimeout(10_000);
+            String request = "GET " + target + " HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n";
+            socket.getOutputStream().write(request.getBytes(StandardCharsets.US_ASCII));
+            return new String(socket.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         } finally {
             server.stop();
         }
