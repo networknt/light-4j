@@ -85,7 +85,8 @@ class JwkRefreshTest {
                 "serviceIdAuthServers", Map.of("first", first, "other", other)) : first;
         var client = new HashMap<>(originalClient);
         client.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
-        client.put("pathPrefixServices", Map.of("/first", "first", "/other", "other", "/bad", "typo"));
+        client.put("pathPrefixServices", Map.of("/first", "first", "/other", "other", "/bad", "typo",
+                "/api/a", "first", "/api/b", "other"));
         client.put("oauth", Map.of("multipleAuthServers", multiple, "token", Map.of("key", keys)));
         replace(ClientConfig.CONFIG_NAME, client);
     }
@@ -318,6 +319,36 @@ class JwkRefreshTest {
         clock.set(TimeUnit.SECONDS.toNanos(6));
         assertEquals("fixture", verifier.verifyJwt(rotated, false, true).getSubject());
         assertEquals(3, calls.get());
+    }
+
+    @Test
+    void missingServiceListDoesNotShareClaimsAcrossPaths() throws Exception {
+        checkPathSelectedClaims(null);
+    }
+
+    @Test
+    void emptyServiceListDoesNotShareClaimsAcrossPaths() throws Exception {
+        checkPathSelectedClaims(List.of());
+    }
+
+    private void checkPathSelectedClaims(List<String> services) throws Exception {
+        var verifier = verifier(true);
+        verifier.enableJwtCache = true;
+        var entries = attachCache(verifier, JwtVerifier.JWT);
+        publish("current");
+        String current = token("current");
+        var claims = verifier.verifyJwt(current, false, true, "/api", "/api/a", services);
+        assertEquals("fixture", claims.getSubject());
+        response = "{\"keys\":[]}";
+        assertThrows(VerificationException.class,
+                () -> verifier.verifyJwt(current, false, true, "/api", "/api/b", services));
+        assertEquals(1, otherCalls.get());
+        assertTrue(entries.isEmpty());
+
+        // An entry written before an upgrade must also be ignored.
+        entries.put("/api:" + current, claims.toJson());
+        assertThrows(VerificationException.class,
+                () -> verifier.verifyJwt(current, false, true, "/api", "/api/b", services));
     }
 
     @Test
