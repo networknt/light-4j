@@ -606,13 +606,13 @@ public class RouterConfig {
             logger.error(error);
             throw new ConfigException(error);
         }
-        String sourceMethod = parts[1].trim().toUpperCase();
+        String sourceMethod = parts[1].trim().toUpperCase(Locale.ROOT);
         if(!httpMethods.contains(sourceMethod)) {
             String error = "The source method converted to uppercase " + sourceMethod + " is not a valid HTTP Method";
             logger.error(error);
             throw new ConfigException(error);
         }
-        String targetMethod = parts[2].trim().toUpperCase();
+        String targetMethod = parts[2].trim().toUpperCase(Locale.ROOT);
         if(!httpMethods.contains(targetMethod)) {
             String error = "The target method converted to uppercase " + targetMethod + " is not a valid HTTP Method";
             logger.error(error);

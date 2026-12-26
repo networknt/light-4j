@@ -11,6 +11,8 @@ import io.undertow.server.HttpServerExchange;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Locale;
+
 /**
  * This is the same handler as the PathPrefixServiceHandler used in the client proxy and gateway;
  * however, it has logic to detect the traffic is incoming or outgoing. This handler is used for
@@ -43,7 +45,7 @@ public class SidecarPathPrefixServiceHandler extends PathPrefixServiceHandler {
             String requestPath = exchange.getRequestURI();
             String[] serviceEntry = HandlerUtils.findServiceEntry(HandlerUtils.normalisePath(requestPath), PathPrefixServiceConfig.load().getMapping());
             if(serviceEntry != null)
-                AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, serviceEntry[0] + "@" + exchange.getRequestMethod().toString().toLowerCase());
+                AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, serviceEntry[0] + "@" + exchange.getRequestMethod().toString().toLowerCase(Locale.ROOT));
             Handler.next(exchange, next);
         }
     }

@@ -90,9 +90,9 @@ public class RequestTransformerInterceptor implements RequestInterceptor {
                     // need to get the rule/rules to execute from the RuleExecutor. First, get the endpoint.
                     String endpoint, serviceEntry = null;
                     // Grab ServiceEntry from config
-                    endpoint = ConfigUtils.toInternalKey(exchange.getRequestMethod().toString().toLowerCase(), exchange.getRequestURI());
+                    endpoint = ConfigUtils.toInternalKey(exchange.getRequestMethod().toString().toLowerCase(Locale.ROOT), exchange.getRequestURI());
                     if(logger.isDebugEnabled()) logger.debug("request endpoint: {}", endpoint);
-                    serviceEntry = ConfigUtils.findServiceEntry(exchange.getRequestMethod().toString().toLowerCase(), exchange.getRequestURI(), endpointRules);
+                    serviceEntry = ConfigUtils.findServiceEntry(exchange.getRequestMethod().toString().toLowerCase(Locale.ROOT), exchange.getRequestURI(), endpointRules);
                     if(logger.isDebugEnabled()) logger.debug("request serviceEntry: {}", serviceEntry);
                     // call the rule engine to transform the request metadata or body. The input contains all the request elements
                     Map<String, Object> objMap = new HashMap<>();

@@ -150,7 +150,7 @@ public class ExternalServiceHandler implements MiddlewareHandler {
 
     private void forwardMatchedRequest(HttpServerExchange exchange, ForwardingContext context)
             throws IOException, InterruptedException, URISyntaxException {
-        String endpoint = context.pathPrefix() + "@" + exchange.getRequestMethod().toString().toLowerCase();
+        String endpoint = context.pathPrefix() + "@" + exchange.getRequestMethod().toString().toLowerCase(Locale.ROOT);
         if (logger.isTraceEnabled()) logger.trace("endpoint = {}", endpoint);
         String requestPath = rewriteRequestPath(context.config(), exchange.getRequestPath());
         AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, endpoint);
