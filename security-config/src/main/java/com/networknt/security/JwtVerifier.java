@@ -205,7 +205,28 @@ public class JwtVerifier extends TokenVerifier {
     public JwtClaims verifyJwt(String jwt, boolean ignoreExpiry, boolean isToken, String pathPrefix, String requestPath, List<String> jwkServiceIds) throws InvalidJwtException, ExpiredTokenException {
         if(logger.isTraceEnabled())
             logger.trace("verifyJwt is called with ignoreExpiry = {} isToken = {} pathPrefix = {} requestPath = {} jwkServiceIds = {}", ignoreExpiry, isToken, pathPrefix, requestPath, jwkServiceIds);
+        validateJwkServices(requestPath, jwkServiceIds);
         return verifyJwt(jwt, ignoreExpiry, isToken, pathPrefix, requestPath, jwkServiceIds, this::getKeyResolver);
+    }
+
+    // Validate the entire policy before a cached token or an earlier service can hide a typo.
+    private void validateJwkServices(String requestPath, List<String> serviceIds) {
+        if (!JWT_KEY_RESOLVER_JWKS.equals(settings.getKeyResolver())) return;
+        ClientConfig client = ClientConfig.get();
+        if (!usesMultipleServers(client)) return;
+        if (serviceIds != null && !serviceIds.isEmpty()) {
+            for (String id : serviceIds) requireJwkService(client, id);
+        } else if (requestPath != null) {
+            requireJwkService(client, getServiceIdByRequestPath(client, requestPath));
+        } else if (serviceIds != null) {
+            throw new ConfigException("An empty JWK service list requires a request path");
+        }
+    }
+
+    private AuthServerConfig requireJwkService(ClientConfig client, String id) {
+        AuthServerConfig server = getJwkConfig(client, id);
+        if (server == null) throw new ConfigException("Unknown JWK service ID: " + id);
+        return server;
     }
 
     /**
@@ -301,7 +322,7 @@ public class JwtVerifier extends TokenVerifier {
                 .setRequireExpirationTime()
                 .setAllowedClockSkewInSeconds(315360000) // use seconds of 10 years to skip expiration validation as we need skip it in some cases.
                 .setSkipDefaultAudienceValidation()
-                .setVerificationKeyResolver(getKeyResolver.apply(kid, jwkServiceIds != null ? jwkServiceIds : requestPath));
+                .setVerificationKeyResolver(getKeyResolver.apply(kid, jwkServiceIds == null || jwkServiceIds.isEmpty() ? requestPath : jwkServiceIds));
 
         if (this.enableRelaxedKeyValidation) {
             jwtBuilder.setRelaxVerificationKeyValidation();
@@ -648,69 +669,25 @@ public class JwtVerifier extends TokenVerifier {
         }
     }
 
-    /**
-     * Retrieve JWK set from an oauth server with the kid. This method is used when a new kid is received
-     * and the corresponding jwk doesn't exist in the cache. It will look up the key service by kid first.
-     *
-     * @param kid         String of kid
-     * @param requestPathOrJwkServiceIds String of request path or list of strings for jwkServiceIds
-     * @return {@link List} of {@link JsonWebKey}
-     */
+    /** Look up a missing key using the same service selection as the JWK cache. */
     @SuppressWarnings("unchecked")
     private JsonWebKey getJsonWebKeySetForToken(String kid, Object requestPathOrJwkServiceIds) {
-        // the jwk indicator will ensure that the kid is not concat to the uri for path parameter.
-        // the kid is not needed to get JWK, but if requestPath is not null, it will be used to get the keyConfig
-        if (logger.isTraceEnabled()) {
-            logger.trace("kid = {} requestPathOrJwkServiceIds = {}", kid, requestPathOrJwkServiceIds);
-            if(requestPathOrJwkServiceIds instanceof List) {
-                ((List<String>)requestPathOrJwkServiceIds).forEach(logger::trace);
-            }
-        }
         ClientConfig clientConfig = ClientConfig.get();
-        JsonWebKey jwk = null;
-        AuthServerConfig authServerConfig = null;
-
-        if (requestPathOrJwkServiceIds != null && clientConfig.getOAuth().isMultipleAuthServers()) {
-            if(requestPathOrJwkServiceIds instanceof String) {
-                String requestPath = (String)requestPathOrJwkServiceIds;
-                Map<String, String> pathPrefixServices = clientConfig.getPathPrefixServices();
-                if (pathPrefixServices == null || pathPrefixServices.isEmpty()) {
-                    throw new ConfigException("pathPrefixServices property is missing or has an empty value in client.yml");
-                }
-                // lookup the serviceId based on the full path and the prefix mapping by iteration here.
-                String serviceId = null;
-                for (Map.Entry<String, String> entry : pathPrefixServices.entrySet()) {
-                    if (requestPath.startsWith(entry.getKey())) {
-                        serviceId = entry.getValue();
-                    }
-                }
-                if (serviceId == null) {
-                    throw new ConfigException("serviceId cannot be identified in client.yml with the requestPath = " + requestPath);
-                }
-                authServerConfig = getJwkConfig(clientConfig, serviceId);
-                jwk = retrieveJwk(kid, authServerConfig, serviceId);
-            } else if (requestPathOrJwkServiceIds instanceof List) {
-                List<String> jwkServiceIds = (List<String>)requestPathOrJwkServiceIds;
-                for(String serviceId: jwkServiceIds) {
-                    authServerConfig = getJwkConfig(clientConfig, serviceId);
-                    jwk = retrieveJwk(kid, authServerConfig, serviceId);
-                    if(jwk != null) break;
-                }
-            } else {
-                throw new ConfigException("requestPathOrJwkServiceIds must be a string or a list of strings");
-            }
-        } else {
-            // get the jwk from the key section in the client.yml token key.
-            jwk = retrieveJwk(kid, null, null);
+        if (requestPathOrJwkServiceIds == null || !usesMultipleServers(clientConfig)) {
+            return retrieveJwk(kid, null, null);
         }
-        return jwk;
+        if (requestPathOrJwkServiceIds instanceof String path) {
+            String id = getServiceIdByRequestPath(clientConfig, path);
+            return retrieveJwk(kid, requireJwkService(clientConfig, id), id);
+        }
+        for (String id : (List<String>) requestPathOrJwkServiceIds) {
+            JsonWebKey key = retrieveJwk(kid, requireJwkService(clientConfig, id), id);
+            if (key != null) return key;
+        }
+        return null;
     }
 
-
     private JsonWebKey retrieveJwk(String kid, AuthServerConfig server, String serviceId) {
-        if (serviceId != null && server == null) {
-            throw new ConfigException("Unknown JWK service ID: " + serviceId);
-        }
         Object source = server != null ? server : ClientConfig.get().getOAuth().getToken().getKey();
         JwkRefresh refresh = jwkRefreshes.computeIfAbsent(source, ignored -> new JwkRefresh());
         JwkSnapshot snapshot = refresh.get(server, serviceId, nanoTime);
