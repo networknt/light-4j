@@ -163,6 +163,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
                 if (policy.isJwt() || policy.isSjwt()) {
                     // Concrete handlers can override isEnabled() and read the inherited config directly.
                     JwtVerifier jwtVerifier = AbstractJwtVerifyHandler.currentVerifier();
+                    if (jwtVerifier == null) return new Status(AbstractJwtVerifyHandler.VERIFIER_UNAVAILABLE);
                     boolean simple = policy.isSjwt() && (!policy.isJwt()
                             || !jwtVerifier.isScopeInJwt(token, policy.getPrefix()));
                     return invoke(simple ? SJWT : JWT, AbstractJwtVerifyHandler.class, handler ->

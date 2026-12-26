@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Unified security now applies reloaded JWT, simple JWT and SWT settings on the next request, including changes that enable or disable verification. A restart is no longer needed. See [#2902](https://github.com/networknt/light-4j/issues/2902).
+- Unified security now applies reloaded JWT, simple JWT and SWT settings on the next request, including changes that enable or disable verification. Concurrent JWT requests receive HTTP 503 while keys load. If loading fails, JWT requests receive HTTP 503 until a request retries successfully after 30 seconds or a new security configuration loads successfully. See [#2902](https://github.com/networknt/light-4j/issues/2902).
 
 ### Upgrading unified security
 

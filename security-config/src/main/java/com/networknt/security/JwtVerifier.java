@@ -100,6 +100,10 @@ public class JwtVerifier extends TokenVerifier {
     static List<String> fingerPrints;
 
     public JwtVerifier(SecurityConfig cfg) {
+        this(cfg, false);
+    }
+
+    JwtVerifier(SecurityConfig cfg, boolean requireBootstrapSuccess) {
         config = cfg;
         this.secondsOfAllowedClockSkew = config.getClockSkewInSeconds();
         this.bootstrapFromKeyService = config.isBootstrapFromKeyService();
@@ -115,7 +119,10 @@ public class JwtVerifier extends TokenVerifier {
         if(logger.isTraceEnabled())
             logger.trace("keyResolver = {} bootstrapFromKeyService = {}", keyResolver, bootstrapFromKeyService);
         if (JWT_KEY_RESOLVER_JWKS.equals(keyResolver) && bootstrapFromKeyService) {
-            getJsonWebKeyMap();
+            boolean loaded = getJsonWebKeyMap();
+            if (requireBootstrapSuccess && !loaded) {
+                throw new IllegalStateException("JWT key bootstrap failed");
+            }
         }
     }
 
@@ -597,7 +604,8 @@ public class JwtVerifier extends TokenVerifier {
      *
      */
     @SuppressWarnings("unchecked")
-    private void getJsonWebKeyMap() {
+    private boolean getJsonWebKeyMap() {
+        boolean loaded = true;
         // the jwk indicator will ensure that the kid is not concat to the uri for path parameter.
         // the kid is not needed to get JWK. We need to figure out only one jwk server or multiple.
         ClientConfig clientConfig = ClientConfig.get();
@@ -637,6 +645,7 @@ public class JwtVerifier extends TokenVerifier {
                             jwkList = new JsonWebKeySet(key).getJsonWebKeys();
                         }
                         if (jwkList == null || jwkList.isEmpty()) {
+                            loaded = false;
                             if (logger.isErrorEnabled())
                                 logger.error("Cannot get JWK from OAuth server. response = {}", key);
                         } else {
@@ -649,16 +658,18 @@ public class JwtVerifier extends TokenVerifier {
                             }
                         }
                     } catch (JoseException ce) {
+                        loaded = false;
                         if (logger.isErrorEnabled())
                             logger.error("Failed to get JWK set. - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
 
                     } catch (ClientException ce) {
-
+                        loaded = false;
                         if (logger.isErrorEnabled())
                             logger.error("Failed to get key. - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
                     }
                 }
             } else {
+                loaded = false;
                 // log an error as there is no service entry for the jwk retrieval.
                 logger.error("serviceIdAuthServers property is missing or empty in the token key configuration");
             }
@@ -692,16 +703,17 @@ public class JwtVerifier extends TokenVerifier {
                     }
                 }
             } catch (JoseException ce) {
-
+                loaded = false;
                 if (logger.isErrorEnabled())
                     logger.error("Failed to get JWK. - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
 
             } catch (ClientException ce) {
-
+                loaded = false;
                 if (logger.isErrorEnabled())
                     logger.error("Failed to get Key. - {} - {} - response = {}", new Status(GET_KEY_ERROR), ce.getMessage(), key, ce);
             }
         }
+        return loaded;
     }
 
     /**

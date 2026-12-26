@@ -1,6 +1,10 @@
 package com.networknt.security;
 
+import com.networknt.client.ClientConfig;
 import com.networknt.config.Config;
+import com.sun.net.httpserver.HttpServer;
+import org.jose4j.jwk.JsonWebKey;
+import org.jose4j.jwk.RsaJwkGenerator;
 import com.networknt.handler.Handler;
 import com.networknt.status.Status;
 import io.undertow.server.HttpHandler;
@@ -13,6 +17,12 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -131,6 +141,85 @@ class UnifiedSecurityReloadTest {
         reload(false, true);
         assertEquals("ERR10065", verify(alias).getCode());
         assertNull(observed);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void failedKeyReloadDoesNotBlockOrRetryEveryRequest(boolean changeConfig) throws Exception {
+        var originalClient = ClientConfig.get().getMappedConfig();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        var key = RsaJwkGenerator.generateJwk(2048);
+        key.setKeyId("reload-test");
+        String validKeys = "{\"keys\":[" + key.toJson(JsonWebKey.OutputControlLevel.PUBLIC_ONLY) + "]}";
+        String invalidKeys = changeConfig ? "invalid" : "{\"keys\":[]}";
+        var calls = new AtomicInteger();
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        server.createContext("/keys", request -> {
+            try (request) {
+                int count = calls.incrementAndGet();
+                started.countDown();
+                if (!release.await(10, TimeUnit.SECONDS)) return;
+                byte[] body = (count == 1 ? invalidKeys : validKeys).getBytes(StandardCharsets.UTF_8);
+                request.getResponseHeaders().set("Content-Type", "application/json");
+                request.sendResponseHeaders(200, body.length);
+                request.getResponseBody().write(body);
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        server.start();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var client = new HashMap<>(originalClient);
+            client.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
+            client.put("oauth", Map.of("multipleAuthServers", false, "token", Map.of("key", Map.of(
+                    "server_url", "http://127.0.0.1:" + server.getAddress().getPort(),
+                    "uri", "/keys", "enableHttp2", false))));
+            cache.clearConfigCache(ClientConfig.CONFIG_NAME);
+            cache.putInConfigCache(ClientConfig.CONFIG_NAME, client);
+            handlers.put("jwt", new AbstractJwtVerifyHandler() {
+                @Override
+                public boolean isSkipAuth(HttpServerExchange exchange) { return false; }
+                @Override
+                public Status handleJwt(HttpServerExchange exchange, String prefix, String path, List<String> ids) {
+                    return null;
+                }
+            });
+            var settings = new HashMap<>(original);
+            settings.put("enableVerifyJwt", true);
+            settings.put("bootstrapFromKeyService", true);
+            settings.put("jwt", Map.of("keyResolver", "JsonWebKeySet"));
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, settings);
+            var previous = AbstractJwtVerifyHandler.jwtVerifier;
+            var first = pool.submit(() -> verify("jwt"));
+            try {
+                assertTrue(started.await(5, TimeUnit.SECONDS));
+                assertEquals(503, pool.submit(() -> verify("jwt")).get(2, TimeUnit.SECONDS).getStatusCode());
+            } finally {
+                release.countDown();
+            }
+            assertEquals(503, first.get(5, TimeUnit.SECONDS).getStatusCode());
+            assertEquals(503, verify("jwt").getStatusCode());
+            assertEquals(1, calls.get());
+            assertSame(previous, AbstractJwtVerifyHandler.jwtVerifier);
+
+            if (changeConfig) {
+                cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+                cache.putInConfigCache(SecurityConfig.CONFIG_NAME, new HashMap<>(settings));
+            } else {
+                assertNotNull(AbstractJwtVerifyHandler.currentVerifier(
+                        () -> System.nanoTime() + TimeUnit.SECONDS.toNanos(31)));
+            }
+            assertNull(verify("jwt"));
+            assertNotSame(previous, AbstractJwtVerifyHandler.jwtVerifier);
+            assertNull(verify("jwt"));
+            assertEquals(2, calls.get());
+        } finally {
+            server.stop(0);
+            cache.clearConfigCache(ClientConfig.CONFIG_NAME);
+            cache.putInConfigCache(ClientConfig.CONFIG_NAME, originalClient);
+        }
     }
 
     @Test

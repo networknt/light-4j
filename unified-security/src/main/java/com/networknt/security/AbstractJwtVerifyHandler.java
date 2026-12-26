@@ -20,6 +20,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongSupplier;
 
 public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler implements MiddlewareHandler, IJwtVerifyHandler {
     static final Logger logger = LoggerFactory.getLogger(AbstractJwtVerifyHandler.class);
@@ -41,26 +44,57 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
 
     public volatile HttpHandler next;
 
-    static JwtVerifier currentVerifier() {
-        SecurityConfig current = SecurityConfig.load();
-        if (config != current || jwtVerifier == null) {
-            synchronized (AbstractJwtVerifyHandler.class) {
-                // Re-read after waiting so an older request cannot restore stale settings.
-                current = SecurityConfig.load();
-                if (config != current || jwtVerifier == null) {
-                    jwtVerifier = new JwtVerifier(current);
-                    // Publish the config only after its verifier was constructed successfully.
-                    config = current;
-                }
-            }
+    static final String VERIFIER_UNAVAILABLE = "ERR10100";
+    private static final AtomicBoolean rebuilding = new AtomicBoolean();
+    // Accessed only by the thread holding the rebuild slot.
+    private static FailedReload failure;
+
+    private record FailedReload(SecurityConfig settings, long failedAt) {
+        boolean coolingDown(SecurityConfig current, long now) {
+            return settings == current && now - failedAt < TimeUnit.SECONDS.toNanos(30);
         }
-        return jwtVerifier;
+    }
+
+    static JwtVerifier currentVerifier() {
+        return currentVerifier(System::nanoTime);
+    }
+
+    // A null result means verification is temporarily unavailable. Never fall back to old keys.
+    static JwtVerifier currentVerifier(LongSupplier clock) {
+        SecurityConfig current = SecurityConfig.load();
+        if (config == current && jwtVerifier != null) return jwtVerifier;
+        if (!rebuilding.compareAndSet(false, true)) return null;
+        try {
+            current = SecurityConfig.load();
+            if (config == current && jwtVerifier != null) return jwtVerifier;
+            if (failure != null && failure.coolingDown(current, clock.getAsLong())) return null;
+
+            JwtVerifier replacement;
+            try {
+                replacement = new JwtVerifier(current, true);
+            } catch (RuntimeException e) {
+                failure = new FailedReload(current, clock.getAsLong());
+                logger.error("JWT verifier initialization failed ({}). Retrying in 30 seconds.", e.getClass().getSimpleName());
+                return null;
+            }
+            if (SecurityConfig.load() != current) return null;
+            jwtVerifier = replacement;
+            config = current;
+            failure = null;
+            return replacement;
+        } finally {
+            rebuilding.set(false);
+        }
     }
 
     @Override
     @SuppressWarnings("unchecked")
     public void handleRequest(final HttpServerExchange exchange) throws Exception {
-        currentVerifier();
+        if (currentVerifier() == null) {
+            setExchangeStatus(exchange, new Status(VERIFIER_UNAVAILABLE));
+            exchange.endExchange();
+            return;
+        }
         if (logger.isDebugEnabled())
             logger.debug("JwtVerifyHandler.handleRequest starts.");
 
@@ -93,6 +127,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
      */
     public Status handleJwt(HttpServerExchange exchange, String pathPrefix, String reqPath, List<String> jwkServiceIds) throws Exception {
         JwtVerifier verifier = currentVerifier();
+        if (verifier == null) return new Status(VERIFIER_UNAVAILABLE);
         Map<String, Object> auditInfo = null;
         HeaderMap headerMap = exchange.getRequestHeaders();
         String authorization = headerMap.getFirst(Headers.AUTHORIZATION);
@@ -434,8 +469,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
 
     @Override
     public boolean isEnabled() {
-        currentVerifier();
-        return config.isEnableVerifyJwt();
+        return SecurityConfig.load().isEnableVerifyJwt();
     }
 
 }
