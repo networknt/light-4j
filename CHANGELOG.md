@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- SWT introspection errors no longer expose bearer tokens, raw server responses or exception messages in logs or client responses. The error codes are unchanged. See [#2918](https://github.com/networknt/light-4j/issues/2918).
+
 - Cached JWT claims and JWKs are used only by the verifier and client configuration that stored them, so a reload of `security.yml` or `client.yml` verifies tokens again and fetches keys again. With multiple OAuth servers, cached claims are reused only for the same service ID list. Keys in the `jwt` and `jwk` caches have a new format. See [#2921](https://github.com/networknt/light-4j/issues/2921) and [#2933](https://github.com/networknt/light-4j/issues/2933).
 
 - With multiple OAuth servers, JWT and simple JWT verification validate every configured service ID before using cached claims or fetching keys. Empty service lists use the request path. YAML `sjwkServiceIds` lists work independently of `jwkServiceIds`. See [#2925](https://github.com/networknt/light-4j/issues/2925) and [#2927](https://github.com/networknt/light-4j/issues/2927).
@@ -18,6 +20,8 @@
 - Unified security now applies reloaded JWT, simple JWT and SWT settings on the next request, including changes that enable or disable verification. Paths that skip authentication use the latest skip rules immediately. Key server outages still allow on-demand key retrieval. Protected JWT requests receive HTTP 503 during a rebuild or if verifier construction fails. After a failure the next request retries after 30 seconds, or sooner if the security configuration changes. See [#2902](https://github.com/networknt/light-4j/issues/2902).
 
 ### Upgrading unified security
+
+- If you customize `status.yml`, replace the descriptions for `ERR10079`, `ERR10080` and `ERR10081` with the new text from the bundled file. These statuses no longer receive formatting arguments, so old `%s` placeholders appear literally. See [#2918](https://github.com/networknt/light-4j/issues/2918).
 
 - Check every entry in `swtServiceIds` against `client.yml` before upgrading. With multiple auth servers enabled, an unknown ID anywhere in the list prevents all introspection for that request, even if an earlier server would accept the token. Blank entries are ignored. If no IDs remain, the request uses `pathPrefixServices`. See [#2917](https://github.com/networknt/light-4j/issues/2917).
 

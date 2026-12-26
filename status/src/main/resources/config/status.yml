@@ -540,17 +540,17 @@ ERR10079:
   statusCode: 400
   code: ERR10079
   message: OAUTH_INTROSPECTION_ERROR
-  description: Unable to introspect token from %s server for token %s.
+  description: Unable to introspect the token.
 ERR10080:
   statusCode: 400
   code: ERR10080
   message: TOKEN_INFO_ERROR
-  description: Token introspection error %s with error description %s.
+  description: The introspection server returned an error.
 ERR10081:
   statusCode: 400
   code: ERR10081
   message: INTROSPECTED_TOKEN_EXPIRED
-  description: Introspected token %s is expired.
+  description: The introspected token is inactive or expired.
 ERR10082:
   statusCode: 400
   code: ERR10082
