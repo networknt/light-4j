@@ -150,6 +150,31 @@ public class UnifiedSecurityConfig {
         this.enabled = enabled;
     }
 
+    /** Anonymous prefixes match whole path segments. A trailing slash already supplies the boundary. */
+    public boolean isAnonymousPath(String path) {
+        if (anonymousPrefixes == null) return false;
+        for (String prefix : anonymousPrefixes) {
+            if (matchesAnonymousPrefix(path, prefix)) return true;
+        }
+        return false;
+    }
+
+    private static boolean matchesAnonymousPrefix(String path, String prefix) {
+        return prefix != null && !prefix.isEmpty() && path.startsWith(prefix)
+                && (path.length() == prefix.length() || prefix.endsWith("/") || path.charAt(prefix.length()) == '/');
+    }
+
+    /** Protected prefixes still use raw startsWith matching, including for HMAC. */
+    public void validateAnonymousOverlap(String protectedPrefix, String rulePath) {
+        if (anonymousPrefixes == null) return;
+        for (String anonymous : anonymousPrefixes) {
+            if (anonymous != null && !anonymous.isEmpty()
+                    && (anonymous.startsWith(protectedPrefix) || matchesAnonymousPrefix(protectedPrefix, anonymous))) {
+                throw new ConfigException(rulePath + " overlaps anonymous prefix " + anonymous + '.');
+            }
+        }
+    }
+
     public List<String> getAnonymousPrefixes() {
         return anonymousPrefixes;
     }
@@ -350,13 +375,7 @@ public class UnifiedSecurityConfig {
                         || earlierPrefix.startsWith(rule.getPrefix())))
                     throw new ConfigException(path + " is shadowed by earlier prefix " + earlierPrefix + '.');
             }
-            if (anonymousPrefixes != null) {
-                for (String anonymous : anonymousPrefixes) {
-                    if (anonymous != null && (rule.getPrefix().startsWith(anonymous)
-                            || anonymous.startsWith(rule.getPrefix())))
-                        throw new ConfigException(path + " overlaps anonymous prefix " + anonymous + '.');
-                }
-            }
+            validateAnonymousOverlap(rule.getPrefix(), path);
         }
     }
 }

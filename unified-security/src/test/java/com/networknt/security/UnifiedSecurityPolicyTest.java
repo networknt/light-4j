@@ -2,7 +2,10 @@ package com.networknt.security;
 
 import com.networknt.apikey.ApiKeyHandler;
 import com.networknt.basicauth.BasicAuthHandler;
+import com.networknt.client.oauth.TokenInfo;
 import com.networknt.config.Config;
+import com.networknt.monad.Result;
+import com.networknt.monad.Success;
 import com.networknt.handler.Handler;
 import com.networknt.status.Status;
 import io.undertow.Undertow;
@@ -10,6 +13,7 @@ import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
 import io.undertow.util.Headers;
 import io.undertow.util.HttpString;
+import org.jose4j.jwt.JwtClaims;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -47,13 +51,14 @@ class UnifiedSecurityPolicyTest {
         Config config = Config.getInstance();
         config.clearConfigCache(UnifiedSecurityConfig.CONFIG_NAME);
         config.putInConfigCache(UnifiedSecurityConfig.CONFIG_NAME, Map.of(
-                "enabled", true, "anonymousPrefixes", List.of("/jwt/public"),
+                "enabled", true, "anonymousPrefixes", List.of("/jwt/public", "/health", "/public/"),
                 "pathPrefixAuths", List.of(
                         Map.of("prefix", "/jwt", "jwt", true),
                         Map.of("prefix", "/sjwt", "sjwt", true),
                         Map.of("prefix", "/swt", "swt", true),
                         Map.of("prefix", "/basic", "basic", true),
                         Map.of("prefix", "/apikey", "apikey", true),
+                        Map.of("prefix", "/healthcare", "jwt", true),
                         Map.of("prefix", "/empty"))));
         register(true);
     }
@@ -227,6 +232,115 @@ class UnifiedSecurityPolicyTest {
         var exchange = request("basic", null);
         assertEquals("ERR10002", unified.verifyUnifiedSecurity(exchange).getCode());
         assertEquals("Basic realm=\"Default Realm\"", exchange.getResponseHeaders().getFirst(Headers.WWW_AUTHENTICATE));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"missing", "empty", "unrelated"})
+    void apiKeyPolicyRequiresMatchingEntryOnlyInUnifiedSecurity(String entries) throws Exception {
+        Map<String, Object> settings = new HashMap<>();
+        settings.put("enabled", true);
+        if (entries.equals("empty")) settings.put("pathPrefixAuths", List.of());
+        if (entries.equals("unrelated")) settings.put("pathPrefixAuths", List.of(
+                Map.of("pathPrefix", "/other", "headerName", "X-Key", "apiKey", "fixture")));
+        Config.getInstance().clearConfigCache("policy-apikey");
+        Config.getInstance().putInConfigCache("policy-apikey", settings);
+        var handler = new ApiKeyHandler("policy-apikey");
+        handlers.put("apikey", handler);
+        var exchange = request("apikey", null);
+        Status rejection = unified.verifyUnifiedSecurity(exchange);
+        assertNotNull(rejection);
+        assertEquals("ERR10075", rejection.getCode());
+        assertTrue(handler.handleApiKey(exchange, "/apikey"));
+    }
+
+    @Test
+    void anonymousPrefixesRespectSegmentBoundaries() throws Exception {
+        for (String path : List.of("health", "health/live", "public/", "public/page")) {
+            assertNull(unified.verifyUnifiedSecurity(request(path, null)), path);
+        }
+        assertEquals("ERR10002", unified.verifyUnifiedSecurity(request("healthcare", null)).getCode());
+        assertEquals("ERR10078", unified.verifyUnifiedSecurity(request("public", null)).getCode());
+        UnifiedSecurityConfig.load().setAnonymousPrefixes(List.of("/"));
+        assertNull(unified.verifyUnifiedSecurity(request("healthcare", null)));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"jwt/public", "basic", "apikey", "jwt", "sjwt", "swt"})
+    void onlyVerifiedClaimsReachTheNextHandler(String path) throws Exception {
+        var oldJwt = AbstractJwtVerifyHandler.jwtVerifier;
+        var oldSwt = AbstractSwtVerifyHandler.swtVerifier;
+        var oldJwtConfig = AbstractJwtVerifyHandler.config;
+        var oldSwtConfig = AbstractSwtVerifyHandler.config;
+        Config cache = Config.getInstance();
+        Map<String, Object> original = SecurityConfig.load().getMappedConfig();
+        Map<String, Object> settings = new HashMap<>(original);
+        settings.put("enableVerifyScope", false);
+        settings.put("enableVerifyJwt", true);
+        settings.put("enableVerifySwt", true);
+        settings.put("swtClientIdHeader", "X-Client-Id");
+        settings.put("swtClientSecretHeader", "X-Client-Secret");
+        settings.put("passThroughClaims", Map.of("iss", "X-Issuer", "clientId", "X-Identity",
+                "unknownClaim", "X-Unmapped"));
+        try {
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, settings);
+            SecurityConfig security = SecurityConfig.load();
+            AbstractJwtVerifyHandler.config = security;
+            AbstractSwtVerifyHandler.config = security;
+            AbstractJwtVerifyHandler.jwtVerifier = new JwtVerifier(security) {
+                @Override
+                public JwtClaims verifyJwt(String token, boolean ignoreExpiry, boolean isToken, String prefix,
+                                           String requestPath, List<String> ids) {
+                    JwtClaims claims = new JwtClaims();
+                    claims.setIssuer("verified");
+                    return claims;
+                }
+            };
+            AbstractSwtVerifyHandler.swtVerifier = new SwtVerifier(security) {
+                @Override
+                public Result<TokenInfo> verifySwt(String token, String requestPath, List<String> ids,
+                                                   String clientId, String clientSecret) {
+                    TokenInfo info = new TokenInfo();
+                    info.setIss("verified");
+                    return Success.of(info);
+                }
+            };
+            handlers.put("jwt", new AbstractJwtVerifyHandler() {
+                public boolean isSkipAuth(HttpServerExchange exchange) { return false; }
+            });
+            handlers.put("sjwt", handlers.get("jwt"));
+            handlers.put("swt", new AbstractSwtVerifyHandler() {
+                public List<String> getSpecScopes(HttpServerExchange exchange, Map<String, Object> audit) {
+                    return List.of();
+                }
+            });
+            var exchange = request(path, credentials(path));
+            var headers = exchange.getRequestHeaders();
+            headers.add(new HttpString("x-issuer"), "forged");
+            headers.add(new HttpString("X-ISSUER"), "duplicate");
+            headers.put(new HttpString("x-identity"), "forged");
+            headers.put(new HttpString("X-Unmapped"), "forged");
+            headers.put(new HttpString("X-Other"), "keep");
+            AtomicInteger calls = new AtomicInteger();
+            unified.setNext(next -> calls.incrementAndGet());
+            unified.handleRequest(exchange);
+            assertEquals(1, calls.get());
+            assertNull(headers.getFirst("X-Identity"));
+            assertNull(headers.getFirst("X-Unmapped"));
+            assertEquals("keep", headers.getFirst("X-Other"));
+            if (List.of("jwt", "sjwt", "swt").contains(path)) {
+                assertEquals(List.of("verified"), List.copyOf(headers.get("X-Issuer")));
+            } else {
+                assertNull(headers.getFirst("X-Issuer"));
+            }
+        } finally {
+            AbstractJwtVerifyHandler.jwtVerifier = oldJwt;
+            AbstractSwtVerifyHandler.swtVerifier = oldSwt;
+            AbstractJwtVerifyHandler.config = oldJwtConfig;
+            AbstractSwtVerifyHandler.config = oldSwtConfig;
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, original);
+        }
     }
 
     @Test

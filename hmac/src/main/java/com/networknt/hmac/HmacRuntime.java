@@ -123,13 +123,7 @@ public final class HmacRuntime {
                         || earlierPrefix.startsWith(rule.getPrefix())))
                     throw new ConfigException(path + " is shadowed by earlier prefix " + earlierPrefix + '.');
             }
-            if (config.getAnonymousPrefixes() != null) {
-                for (String anonymous : config.getAnonymousPrefixes()) {
-                    if (anonymous != null && (rule.getPrefix().startsWith(anonymous)
-                            || anonymous.startsWith(rule.getPrefix())))
-                        throw new ConfigException(path + " overlaps anonymous prefix " + anonymous + '.');
-                }
-            }
+            config.validateAnonymousOverlap(rule.getPrefix(), path);
         }
     }
 
