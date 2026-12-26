@@ -134,6 +134,7 @@ class UnifiedSecurityPolicyTest {
                     jwtVerifier = new JwtVerifier(config);
                 }
                 public boolean isSkipAuth(HttpServerExchange exchange) { return false; }
+                @Override
                 public Status handleJwt(HttpServerExchange exchange, String prefix, String uri, List<String> ids) {
                     return null;
                 }
@@ -146,6 +147,7 @@ class UnifiedSecurityPolicyTest {
                     swtVerifier = new SwtVerifier(config);
                 }
                 public List<String> getSpecScopes(HttpServerExchange exchange, Map<String, Object> audit) { return List.of(); }
+                @Override
                 public Status handleSwt(HttpServerExchange exchange, String uri, List<String> ids) { return null; }
             });
         }
