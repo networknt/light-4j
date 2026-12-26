@@ -285,7 +285,7 @@ public class JwtVerifier extends TokenVerifier {
             throws InvalidJwtException, ExpiredTokenException {
         JwtClaims claims;
         String jwtJson = null;
-        boolean cacheClaims = canCacheClaims(pathPrefix);
+        boolean cacheClaims = canCacheClaims(pathPrefix, jwkServiceIds);
         if (cacheClaims) {
             if(pathPrefix != null) {
                 jwtJson = (String)cacheManager.get(JWT, pathPrefix + ":" + jwt);
@@ -350,10 +350,11 @@ public class JwtVerifier extends TokenVerifier {
         return client.getOAuth() != null && client.isMultipleAuthServers();
     }
 
-    private boolean canCacheClaims(String pathPrefix) {
-        // Without a prefix, the token alone cannot identify the trusted server.
-        return Boolean.TRUE.equals(enableJwtCache) && cacheManager != null
-                && (pathPrefix != null || !usesMultipleServers(ClientConfig.get()));
+    private boolean canCacheClaims(String pathPrefix, List<String> serviceIds) {
+        if (!Boolean.TRUE.equals(enableJwtCache) || cacheManager == null) return false;
+        if (!usesMultipleServers(ClientConfig.get())) return true;
+        // A prefix alone can cover paths that select different key servers.
+        return pathPrefix != null && !pathPrefix.isBlank() && serviceIds != null && !serviceIds.isEmpty();
     }
 
     /**
@@ -367,7 +368,7 @@ public class JwtVerifier extends TokenVerifier {
     public boolean isScopeInJwt(String jwt, String pathPrefix) throws InvalidJwtException {
         JwtClaims claims;
         String jwtJson = null;
-        if (canCacheClaims(pathPrefix)) {
+        if (canCacheClaims(pathPrefix, null)) {
             if(pathPrefix != null) {
                 jwtJson = (String)cacheManager.get(JWT, pathPrefix + ":" + jwt);
             } else {
