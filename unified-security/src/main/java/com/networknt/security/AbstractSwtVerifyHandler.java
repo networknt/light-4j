@@ -165,11 +165,19 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                     for(Map.Entry<String, String> entry: config.getPassThroughClaims().entrySet()) {
                         String key = entry.getKey();
                         String header = entry.getValue();
-                        Field field = tokenInfo.getClass().getDeclaredField(key);
-                        field.setAccessible(true);
-                        Object value = field.get(tokenInfo);
-                        if(logger.isTraceEnabled()) logger.trace("pass through header {} with value {}", header, value);
-                        headerMap.put(new HttpString(header), value.toString());
+                        Object value = null;
+                        try {
+                            Field field = tokenInfo.getClass().getDeclaredField(key);
+                            field.setAccessible(true);
+                            value = field.get(tokenInfo);
+                        } catch (NoSuchFieldException ignored) {
+                            // A shared claim mapping can include fields available only on JWTs.
+                        }
+                        if (value == null) {
+                            headerMap.remove(header);
+                        } else {
+                            headerMap.put(new HttpString(header), value.toString());
+                        }
                     }
                 }
                 if (logger.isTraceEnabled())

@@ -194,8 +194,11 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
                             String key = entry.getKey();
                             String header = entry.getValue();
                             Object value = claims.getClaimValue(key);
-                            if(logger.isTraceEnabled()) logger.trace("pass through header {} with value {}", header, value);
-                            headerMap.put(new HttpString(header), value.toString());
+                            if (value == null) {
+                                headerMap.remove(header);
+                            } else {
+                                headerMap.put(new HttpString(header), value.toString());
+                            }
                         }
                     }
                     if (logger.isTraceEnabled())
