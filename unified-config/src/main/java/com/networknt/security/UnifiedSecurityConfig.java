@@ -52,9 +52,9 @@ public class UnifiedSecurityConfig {
             configFieldName = ANONYMOUS_PREFIXES,
             externalizedKeyName = ANONYMOUS_PREFIXES,
             items = String.class,
-            description = "Anonymous prefixes configuration. A list of request path prefixes. The anonymous prefixes will be checked\n" +
-                          "first, and if any path is matched, all other security checks will be bypassed, and the request goes to\n" +
-                          "the next handler in the chain. You can use json array or string separated by comma or YAML format."
+            description = "Anonymous prefixes bypass authentication and match whole path segments. /health covers /health/live\n" +
+                          "but does not cover /healthcare. Empty entries are ignored. A trailing slash matches descendants.\n" +
+                          "pathPrefixAuths still uses plain prefix matching. Use a JSON array, comma-separated string or YAML list."
     )
     List<String> anonymousPrefixes;
 

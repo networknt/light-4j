@@ -11,6 +11,23 @@ import java.util.Map;
 
 public class UnifiedSecurityConfigTest {
     @Test
+    void emptyAnonymousEntriesDoNotOpenProtectedPaths() {
+        String name = "unified-security-empty-prefix";
+        for (String setting : List.of("", ",/health")) {
+            try {
+                Config.getInstance().putInConfigCache(name, Map.of(
+                        UnifiedSecurityConfig.ENABLED, true,
+                        UnifiedSecurityConfig.ANONYMOUS_PREFIXES, setting));
+                UnifiedSecurityConfig config = UnifiedSecurityConfig.load(name);
+                Assertions.assertFalse(config.isAnonymousPath("/admin"));
+                Assertions.assertEquals(!setting.isEmpty(), config.isAnonymousPath("/health"));
+            } finally {
+                Config.getInstance().clearConfigCache(name);
+            }
+        }
+    }
+
+    @Test
     public void testLoadConfig() {
         UnifiedSecurityConfig config = UnifiedSecurityConfig.load();
         Assertions.assertTrue(config.isEnabled());

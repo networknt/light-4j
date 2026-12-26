@@ -188,15 +188,15 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
                             }
                         }
                     }
-                    // pass through claims through request headers after verification is done.
-                    if(config.getPassThroughClaims() != null && config.getPassThroughClaims().size() > 0) {
-                        for(Map.Entry<String, String> entry: config.getPassThroughClaims().entrySet()) {
+                    Map<String, String> mappings = config.getPassThroughClaims();
+                    if (mappings != null) {
+                        // Clear client values before writing any claims that share a destination header.
+                        mappings.values().forEach(headerMap::remove);
+                        for (Map.Entry<String, String> entry : mappings.entrySet()) {
                             String key = entry.getKey();
                             String header = entry.getValue();
                             Object value = claims.getClaimValue(key);
-                            if (value == null) {
-                                headerMap.remove(header);
-                            } else {
+                            if (value != null) {
                                 headerMap.put(new HttpString(header), value.toString());
                             }
                         }

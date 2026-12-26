@@ -19,6 +19,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.InetSocketAddress;
@@ -28,6 +29,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
@@ -265,8 +267,9 @@ class UnifiedSecurityPolicyTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"jwt/public", "basic", "apikey", "jwt", "sjwt", "swt"})
-    void onlyVerifiedClaimsReachTheNextHandler(String path) throws Exception {
+    @CsvSource({"jwt/public,false", "basic,false", "apikey,false", "jwt,false", "jwt,true",
+            "sjwt,false", "sjwt,true", "swt,false", "swt,true"})
+    void onlyVerifiedClaimsReachTheNextHandler(String path, boolean camelCaseFirst) throws Exception {
         var oldJwt = AbstractJwtVerifyHandler.jwtVerifier;
         var oldSwt = AbstractSwtVerifyHandler.swtVerifier;
         var oldJwtConfig = AbstractJwtVerifyHandler.config;
@@ -279,8 +282,12 @@ class UnifiedSecurityPolicyTest {
         settings.put("enableVerifySwt", true);
         settings.put("swtClientIdHeader", "X-Client-Id");
         settings.put("swtClientSecretHeader", "X-Client-Secret");
-        settings.put("passThroughClaims", Map.of("iss", "X-Issuer", "clientId", "X-Identity",
-                "unknownClaim", "X-Unmapped"));
+        Map<String, String> mappings = new LinkedHashMap<>();
+        mappings.put("iss", "X-Issuer");
+        mappings.put(camelCaseFirst ? "clientId" : "client_id", "X-Identity");
+        mappings.put(camelCaseFirst ? "client_id" : "clientId", "X-Identity");
+        mappings.put("unknownClaim", "X-Unmapped");
+        settings.put("passThroughClaims", mappings);
         try {
             cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
             cache.putInConfigCache(SecurityConfig.CONFIG_NAME, settings);
@@ -293,6 +300,7 @@ class UnifiedSecurityPolicyTest {
                                            String requestPath, List<String> ids) {
                     JwtClaims claims = new JwtClaims();
                     claims.setIssuer("verified");
+                    claims.setClaim("client_id", "jwt-client");
                     return claims;
                 }
             };
@@ -302,6 +310,7 @@ class UnifiedSecurityPolicyTest {
                                                    String clientId, String clientSecret) {
                     TokenInfo info = new TokenInfo();
                     info.setIss("verified");
+                    info.setClientId("swt-client");
                     return Success.of(info);
                 }
             };
@@ -325,13 +334,14 @@ class UnifiedSecurityPolicyTest {
             unified.setNext(next -> calls.incrementAndGet());
             unified.handleRequest(exchange);
             assertEquals(1, calls.get());
-            assertNull(headers.getFirst("X-Identity"));
             assertNull(headers.getFirst("X-Unmapped"));
             assertEquals("keep", headers.getFirst("X-Other"));
             if (List.of("jwt", "sjwt", "swt").contains(path)) {
                 assertEquals(List.of("verified"), List.copyOf(headers.get("X-Issuer")));
+                assertEquals(path.equals("swt") ? "swt-client" : "jwt-client", headers.getFirst("X-Identity"));
             } else {
                 assertNull(headers.getFirst("X-Issuer"));
+                assertNull(headers.getFirst("X-Identity"));
             }
         } finally {
             AbstractJwtVerifyHandler.jwtVerifier = oldJwt;

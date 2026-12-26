@@ -127,7 +127,7 @@ public class ApiKeyHandler implements MiddlewareHandler {
                 }
             }
             if(!found) {
-                return !Boolean.TRUE.equals(exchange.getAttachment(REQUIRED));
+                return allowUnconfiguredPath(exchange, requestPath);
             }
             if(!matched) {
                 // at this moment, if not matched, then return an error message.
@@ -139,6 +139,12 @@ public class ApiKeyHandler implements MiddlewareHandler {
             }
             return true;
         }
-        return !Boolean.TRUE.equals(exchange.getAttachment(REQUIRED));
+        return allowUnconfiguredPath(exchange, requestPath);
+    }
+
+    private boolean allowUnconfiguredPath(HttpServerExchange exchange, String requestPath) {
+        if (!Boolean.TRUE.equals(exchange.getAttachment(REQUIRED))) return true;
+        logger.error("Unified security requires an API key but no apikey.yml entry covers path {}", requestPath);
+        return false;
     }
 }
