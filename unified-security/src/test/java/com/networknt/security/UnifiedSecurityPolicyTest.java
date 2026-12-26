@@ -5,6 +5,7 @@ import com.networknt.basicauth.BasicAuthHandler;
 import com.networknt.config.Config;
 import com.networknt.handler.Handler;
 import com.networknt.status.Status;
+import io.undertow.Undertow;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
 import io.undertow.util.Headers;
@@ -16,9 +17,17 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -146,6 +155,43 @@ class UnifiedSecurityPolicyTest {
         unified.handleRequest(request(path, credentials(path)));
         assertEquals(1, calls.get());
         if (List.of("jwt", "sjwt", "swt").contains(path)) assertEquals(path, verifiedBy);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"basic", "apikey"})
+    void rejectedCredentialsNeverReachNextHandler(String path) throws Exception {
+        AtomicInteger calls = new AtomicInteger();
+        unified.setNext(exchange -> calls.incrementAndGet());
+        CompletableFuture<Void> finished = new CompletableFuture<>();
+        Undertow server = Undertow.builder()
+                .addHttpListener(0, "127.0.0.1")
+                .setHandler(exchange -> {
+                    try {
+                        unified.handleRequest(exchange);
+                        finished.complete(null);
+                    } catch (Exception e) {
+                        finished.completeExceptionally(e);
+                        throw e;
+                    }
+                }).build();
+        server.start();
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            int port = ((InetSocketAddress) server.getListenerInfo().getFirst().getAddress()).getPort();
+            var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/" + path))
+                    .timeout(Duration.ofSeconds(10));
+            if (path.equals("basic")) {
+                request.header("Authorization", "Basic dGVzdDp3cm9uZw=="); // test:wrong
+            } else {
+                request.header("X-Key", "wrong");
+            }
+            var response = client.send(request.build(), HttpResponse.BodyHandlers.discarding());
+            // The client can receive the 401 before handleRequest returns.
+            finished.get(10, TimeUnit.SECONDS);
+            assertEquals(401, response.statusCode());
+            assertEquals(0, calls.get());
+        } finally {
+            server.stop();
+        }
     }
 
     @Test
