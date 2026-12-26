@@ -125,6 +125,8 @@ class LdapUtilEmptyPasswordTest {
                     response.write(messageId);
                     response.write(new byte[] {0x61, 0x07, 0x0a, 0x01, (byte) resultCode, 0x04, 0x00, 0x04, 0x00});
                     response.flush();
+                    // Let JNDI process the bind response and close first. It may send an UnbindRequest.
+                    connection.getInputStream().transferTo(OutputStream.nullOutputStream());
                 } catch (SocketTimeoutException e) {
                     if (contacted.get()) listenerError.set(e);
                 } catch (Exception | AssertionError e) {
