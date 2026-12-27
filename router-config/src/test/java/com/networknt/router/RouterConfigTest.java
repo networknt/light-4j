@@ -19,6 +19,7 @@ package com.networknt.router;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.util.DefaultLocale;
 
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -33,6 +34,14 @@ public class RouterConfigTest {
         routerConfig = RouterConfig.load();
     }
 
+
+    @Test
+    @DefaultLocale("tr-TR")
+    void optionsRewriteUsesLocaleIndependentSourceAndTarget() {
+        var rules = RouterConfig.load("router-options").getMethodRewriteRules();
+        Assertions.assertEquals("OPTIONS", rules.get(0).getSourceMethod());
+        Assertions.assertEquals("OPTIONS", rules.get(1).getTargetMethod());
+    }
 
     @Test
     public void testConfig() {
