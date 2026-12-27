@@ -9,6 +9,7 @@ import com.networknt.token.exchange.extract.AuthType;
 import com.networknt.token.exchange.schema.TokenSchema;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -291,7 +292,7 @@ public class TokenExchangeConfig {
 
     private void setPathAuthMappingsFromConfig(final Object value) {
         if (value instanceof Map) {
-            final var pathMappings = new HashMap<String, AuthType>();
+            final var pathMappings = new LinkedHashMap<String, AuthType>();
             for (final var entry : ((Map<String, Object>) value).entrySet()) {
                 final var authType = parseAuthType(entry.getValue());
                 if (authType != null) {
@@ -307,8 +308,8 @@ public class TokenExchangeConfig {
             return auth;
         }
 
-        if (value instanceof String authStr) {
-            return AuthType.valueOf(authStr.toUpperCase(Locale.ROOT));
+        if (value instanceof String authStr && !authStr.isBlank()) {
+            return AuthType.valueOf(authStr.strip().toUpperCase(Locale.ROOT));
         }
 
         return null;
