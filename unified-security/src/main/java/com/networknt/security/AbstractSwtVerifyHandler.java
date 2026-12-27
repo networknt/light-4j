@@ -87,7 +87,8 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
         String reqPath = exchange.getRequestPath();
 
         // if request path is in the skipPathPrefixes in the config, call the next handler directly to skip the security check.
-        if (config.getSkipPathPrefixes() != null && config.getSkipPathPrefixes().stream().anyMatch(reqPath::startsWith)) {
+        if (config.getSkipPathPrefixes() != null && config.getSkipPathPrefixes().stream()
+                .anyMatch(prefix -> UnifiedSecurityConfig.matchesPathPrefix(reqPath, prefix))) {
             if(logger.isTraceEnabled())
                 logger.trace("Skip request path base on skipPathPrefixes for " + reqPath);
             Handler.next(exchange, next);

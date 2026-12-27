@@ -1,0 +1,6 @@
+enabled: true
+pathPrefixAuths:
+  - pathPrefix: /admin
+    jwt: true
+  - prefix: /
+    basic: true
