@@ -126,7 +126,7 @@ public class ServiceDictConfig {
                     try {
                         rawMapping = Config.getInstance().getMapper().readValue(s, Map.class);
                     } catch (tools.jackson.core.JacksonException e) {
-                        throw new ConfigException("Invalid JSON in serviceDict mapping");
+                        throw new ConfigException("Invalid JSON in serviceDict mapping: " + e.getMessage());
                     }
                 } else {
                     Map<String, String> map = new LinkedHashMap<>();
