@@ -62,11 +62,10 @@ public class ApiKeyConfig {
             externalizedKeyName = PATH_PREFIX_AUTHS,
             items = ApiKey.class,
             description = """
-                    path prefix to the api key mapping. It is a list of map between the path prefix and the api key
-                    for apikey authentication. In the handler, it loops through the list and find the matching path
-                    prefix. Once found, it will check if the apikey is equal to allow the access or return an error.
-                    The map object has three properties: pathPrefix, headerName and apiKey. Take a look at the test
-                    resources/config folder for configuration examples.
+                    Each entry requires a pathPrefix starting with /, a headerName and an apiKey.
+                    A key grants access to whole path segments. /orders covers /orders and /orders/1 but excludes /orders-admin.
+                    A trailing slash matches descendants only. Use / for all absolute paths.
+                    Standalone mode denies partial matches unless another matching entry grants access.
                     """
     )
     List<ApiKey> pathPrefixAuths;
@@ -162,13 +161,14 @@ public class ApiKeyConfig {
             switch (object) {
                 case String jsonList -> {
                     jsonList = jsonList.trim();
-                    logger.trace("pathPrefixAuth s = {}", jsonList);
                     if (jsonList.startsWith("[")) {
                         // json format
                         try {
                             List<Map<String, Object>> values = Config.getInstance().getMapper().readValue(jsonList, new TypeReference<>() {
                             });
                             pathPrefixAuths = populatePathPrefixAuths(values);
+                        } catch (ConfigException e) {
+                            throw e;
                         } catch (Exception e) {
                             logger.error("Exception:", e);
                             throw new ConfigException("could not parse the pathPrefixAuth json with a list of string and object.");
@@ -189,9 +189,14 @@ public class ApiKeyConfig {
 
     public static List<ApiKey> populatePathPrefixAuths(List<Map<String, Object>> values) {
         List<ApiKey> pathPrefixAuths = new ArrayList<>();
-        for (Map<String, Object> value : values) {
+        for (int index = 0; index < values.size(); index++) {
+            Map<String, Object> value = values.get(index);
+            if (value == null || !(value.get(PATH_PREFIX) instanceof String prefix) || !prefix.startsWith("/")) {
+                throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "]." + PATH_PREFIX
+                        + " must be a string starting with /. Use / for all absolute paths.");
+            }
             ApiKey apiKey = new ApiKey();
-            apiKey.setPathPrefix((String) value.get(PATH_PREFIX));
+            apiKey.setPathPrefix(prefix);
             apiKey.setHeaderName((String) value.get(HEADER_NAME));
             apiKey.setApiKey((String) value.get(API_KEY));
             pathPrefixAuths.add(apiKey);

@@ -6,9 +6,8 @@ enabled: ${apikey.enabled:true}
 # The default value is false. If you want to enable it, you need to use the following repo
 # https://github.com/networknt/light-hash command line tool to hash the clear text key.
 hashEnabled: ${apikey.hashEnabled:false}
-# path prefix to the api key mapping. It is a list of map between the path prefix and the api key
-# for apikey authentication. In the handler, it loops through the list and find the matching path
-# prefix. Once found, it will check if the apikey is equal to allow the access or return an error.
-# The map object has three properties: pathPrefix, headerName and apiKey. Take a look at the test
-# resources/config folder for configuration examples.
+# Each entry requires a pathPrefix starting with /, a headerName and an apiKey.
+# A key grants access to whole path segments. /orders covers /orders and /orders/1 but excludes /orders-admin.
+# A trailing slash matches descendants only. Use / for all absolute paths.
+# Standalone mode denies partial matches unless another matching entry grants access.
 pathPrefixAuths: ${apikey.pathPrefixAuths:}
