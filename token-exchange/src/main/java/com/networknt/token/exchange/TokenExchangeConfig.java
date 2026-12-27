@@ -7,6 +7,8 @@ import com.networknt.config.schema.*;
 import com.networknt.server.ModuleRegistry;
 import com.networknt.token.exchange.extract.AuthType;
 import com.networknt.token.exchange.schema.TokenSchema;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -25,6 +27,7 @@ import java.util.Map;
         }
 )
 public class TokenExchangeConfig {
+    private static final Logger logger = LoggerFactory.getLogger(TokenExchangeConfig.class);
 
     public static final String ENABLED_FIELD = "enabled";
     public static final String CONFIG_NAME = "token-exchange";
@@ -297,6 +300,8 @@ public class TokenExchangeConfig {
                 final var authType = parseAuthType(entry.getValue());
                 if (authType != null) {
                     pathMappings.put(entry.getKey(), authType);
+                } else if (entry.getValue() instanceof String) {
+                    logger.warn("Skipping blank auth type for path {}", entry.getKey());
                 }
             }
             setPathAuthMappings(pathMappings);

@@ -1,6 +1,7 @@
 package com.networknt.server;
 
 import com.networknt.client.ssl.CompositeX509TrustManager;
+import com.networknt.config.JsonMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -21,6 +22,19 @@ public class DefaultConfigLoaderTest {
     @BeforeAll
     public static void beforeClass() {
         configLoader = new DefaultConfigLoader();
+    }
+
+    @Test
+    void preservesConfigServerPathOrder() throws Exception {
+        var configs = JsonMapper.string2Map("""
+                {"pathAuthMappings":"\\n  /payments/internal: jwt_bearer\\n  /payments: basic"}
+                """);
+        Method method = DefaultConfigLoader.class.getDeclaredMethod("processNestedMap", Map.class);
+        method.setAccessible(true);
+        method.invoke(configLoader, configs);
+
+        var paths = (Map<?, ?>) configs.get("pathAuthMappings");
+        Assertions.assertEquals(List.of("/payments/internal", "/payments"), List.copyOf(paths.keySet()));
     }
 
     @Test

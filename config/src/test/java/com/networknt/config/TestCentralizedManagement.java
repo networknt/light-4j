@@ -20,6 +20,8 @@ import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.fail;
@@ -28,6 +30,45 @@ import static org.junit.jupiter.api.Assertions.fail;
  * Created by Nicholas Azar (@NicholasAzar)
  */
 public class TestCentralizedManagement {
+
+    @Test
+    void injectedPathKeepsItsPositionAndMapIdentity() {
+        Map<String, Object> paths = new LinkedHashMap<>();
+        paths.put("${TEST.internalPath: /payments/internal}", "jwt_bearer");
+        paths.put("/payments", "basic");
+        Map<String, Object> config = new HashMap<>();
+        config.put("pathAuthMappings", paths);
+
+        CentralizedManagement.mergeMap(false, config);
+
+        Assertions.assertSame(paths, config.get("pathAuthMappings"));
+        Assertions.assertEquals(List.of("/payments/internal", "/payments"), List.copyOf(paths.keySet()));
+        Assertions.assertEquals("jwt_bearer", paths.get("/payments/internal"));
+    }
+
+    @Test
+    void injectedKeyWinsOverLiteralInEitherOrder() {
+        for (boolean literalFirst : List.of(true, false)) {
+            Map<String, Object> paths = new LinkedHashMap<>();
+            if (literalFirst) paths.put("/payments", "basic");
+            paths.put("/other", "basic");
+            paths.put("${TEST.path: /payments}", "jwt_bearer");
+            if (!literalFirst) paths.put("/payments", "basic");
+
+            CentralizedManagement.mergeMap(false, paths);
+
+            Assertions.assertEquals(List.of("/other", "/payments"), List.copyOf(paths.keySet()));
+            Assertions.assertEquals("jwt_bearer", paths.get("/payments"));
+        }
+    }
+
+    @Test
+    void injectedKeyRetainsOriginalStringValue() {
+        Map<String, Object> map = new LinkedHashMap<>();
+        map.put("${TEST.path: /payments}", "${TEST.auth: basic}");
+        CentralizedManagement.mergeMap(false, map);
+        Assertions.assertEquals("${TEST.auth: basic}", map.get("/payments"));
+    }
 
     @Test
     public void testMap_mergeApplied_mutatesInPlaceCorrectly() {
