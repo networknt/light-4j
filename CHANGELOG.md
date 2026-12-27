@@ -8,6 +8,8 @@
 
 - Basic authentication now matches anonymous, bearer and user paths on whole segments. MCP access-control skip rules match whole segments and accept an exact endpoint with its method suffix. Blank prefixes are ignored. **Before upgrading**, add explicit entries for sibling names. For example, `/tools` covers `/tools` and `/tools/weather`, while `/tools/` covers descendants only. Use `/` for all slash-prefixed paths. See [#2986](https://github.com/networknt/light-4j/issues/2986) and [#2987](https://github.com/networknt/light-4j/issues/2987).
 
+- Standalone API key and Basic authentication handlers now reject dot segments in the request path or URI with HTTP 400 (`ERR10099`) before checking credentials or path rules. **Before upgrading**, remove dot segments from client and proxy paths and add `ERR10099` if you override `status.yml`. See [#2982](https://github.com/networknt/light-4j/issues/2982).
+
 - JWT and SWT now select the longest matching path prefix on a segment boundary. Blank prefixes are ignored. Use `/` for a catch-all. A blank service ID on the winning prefix fails lookup without falling back. Before upgrading, check overlapping `pathPrefixServices` entries and partial matches such as `/orders` for `/orders-admin`. Requests that relied on a partial match now fail with a server error unless another prefix matches, so add an entry for each of those paths. See [#2926](https://github.com/networknt/light-4j/issues/2926).
 
 - `PathTemplateMatcher.get()` now accepts paths with or without a leading slash. In `handler.yml`, a duplicate route starting with `/` now logs a startup warning and keeps the first chain. A duplicate without the leading slash still stops startup. See [#2890](https://github.com/networknt/light-4j/pull/2890).
