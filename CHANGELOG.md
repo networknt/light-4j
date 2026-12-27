@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Standalone JWT and SWT handlers now stop the chain when verification has already started a response or completed the exchange. This prevents downstream handlers from running after a scope check sends a rejection.
+- Standalone JWT, SWT and unified security handlers stop the chain when verification has started a response, completed the exchange or set an HTTP error status. Rejected requests no longer proceed when the error response cannot be sent.
 
 - Service dictionary lookups and proxy, router and sidecar endpoint names now use locale-independent HTTP methods. Router method rewrites accept `OPTIONS` as a source or target, including lowercase `options` under a Turkish locale. See [#2896](https://github.com/networknt/light-4j/issues/2896).
 
