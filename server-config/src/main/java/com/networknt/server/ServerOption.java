@@ -31,6 +31,7 @@ public enum ServerOption {
     ALWAYS_SET_DATE("alwaysSetDate", ServerConfig::isAlwaysSetDate),
     MAX_TRANSFER_FILE_SIZE("maxTransferFileSize", ServerConfig::getMaxTransferFileSize),
     ALLOW_UNESCAPED_CHARACTERS_IN_URL("allowUnescapedCharactersInUrl", ServerConfig::isAllowUnescapedCharactersInUrl),
+    READ_TIMEOUT("readTimeout", ServerConfig::getReadTimeout),
     SHUTDOWN_TIMEOUT("shutdownTimeout", ServerConfig::getShutdownTimeout);
 
     private final String value;
@@ -139,6 +140,13 @@ public enum ServerOption {
             case ALLOW_UNESCAPED_CHARACTERS_IN_URL -> {
                 if (value == null) {
                     serverConfig.setAllowUnescapedCharactersInUrl(false);
+                }
+                yield true;
+            }
+            case READ_TIMEOUT -> {
+                if (value == null || serverConfig.getReadTimeout() <= 0) {
+                    serverConfig.setReadTimeout(null);
+                    yield false;
                 }
                 yield true;
             }

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- Set `server.readTimeout` in values.yml to a positive socket read timeout in milliseconds (for example, `5000`). Restart the server to apply it to HTTP and HTTPS listeners. Omitted or nonpositive values preserve the transport default. This limits read inactivity, including stalled uploads. A timeout can close the connection before a response is sent.
+
 ### Fixed
 
 - API keys now authorize exact path segments and descendants. Standalone mode denies partial matches unless another matching entry grants access. Unrelated paths retain their previous behavior. Missing, blank or relative `pathPrefix` values now prevent loading. Every prefix must start with `/`. **Before upgrading**, use `/` for all absolute paths and configure separate keys for sibling routes that need access. For example, configure `/orders-admin` separately from `/orders`.
