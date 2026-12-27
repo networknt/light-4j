@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- API keys now authorize exact path segments and descendants. Standalone mode denies partial matches unless another matching entry grants access. Unrelated paths retain their previous behavior. **Before upgrading**, configure separate keys for sibling routes that need access. For example, configure `/orders-admin` separately from `/orders`.
+- API keys now authorize exact path segments and descendants. Standalone mode denies partial matches unless another matching entry grants access. Unrelated paths retain their previous behavior. Missing or blank `pathPrefix` values now prevent loading. **Before upgrading**, use `/` for all absolute paths and configure separate keys for sibling routes that need access. For example, configure `/orders-admin` separately from `/orders`.
 
 - Standalone JWT and SWT handlers now reject dot segments in the request path or URI with HTTP 400 (`ERR10099`) before applying authentication skip rules, matching unified security. **Before upgrading**, update clients and proxies to send paths without `.` or `..` segments, including encoded forms and segments with path parameters. Names such as `/.well-known` and `/file.txt` remain valid. If you override `status.yml`, add `ERR10099` for the specific error response. Older catalogs fall back to `ERR10042` (HTTP 400). See [#2972](https://github.com/networknt/light-4j/issues/2972).
 
