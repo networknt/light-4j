@@ -135,6 +135,26 @@ class JwkRefreshTest {
         assertThrows(VerificationException.class, () -> verifier.verifyJwt(token, false, true));
     }
 
+    @Test
+    void fallsBackToTheNearestMatchingSegment() {
+        configureClient(true);
+        var client = ClientConfig.get();
+        var paths = client.getPathPrefixServices();
+        paths.clear();
+        paths.put("/orders/admin", "admin");
+        paths.put("/orders/", "children");
+        paths.put("/orders", "orders");
+        paths.put("/", "root");
+
+        assertEquals("root", TokenVerifier.serviceForPath(client, "/"));
+        assertEquals("root", TokenVerifier.serviceForPath(client, "/orders-admin"));
+        assertEquals("orders", TokenVerifier.serviceForPath(client, "/orders"));
+        assertEquals("children", TokenVerifier.serviceForPath(client, "/orders/"));
+        assertEquals("children", TokenVerifier.serviceForPath(client, "/orders/administrator"));
+        assertEquals("admin", TokenVerifier.serviceForPath(client, "/orders/admin"));
+        assertEquals("admin", TokenVerifier.serviceForPath(client, "/orders/admin/1"));
+    }
+
     @ParameterizedTest
     @ValueSource(booleans = {true, false})
     void matchesLongestWholePathPrefix(boolean specificFirst) throws Exception {
