@@ -487,7 +487,7 @@ public class DefaultConfigLoader implements IConfigLoader{
            }
            return resList;
         } else {
-            Map<String, Object> resMap = new HashMap<>();
+            Map<String, Object> resMap = new LinkedHashMap<>();
             String lastKey = "";
             for(int i=1; i< strArray.length; i++) {
                 if(getLeadingSpaces(strArray[i])==level) {

@@ -1,0 +1,100 @@
+package com.networknt.token.exchange;
+
+import com.networknt.config.Config;
+import com.networknt.token.exchange.extract.AuthType;
+import com.networknt.token.exchange.handler.TokenExchangeHandler;
+import io.undertow.server.HttpServerExchange;
+import io.undertow.util.Headers;
+import io.undertow.util.HttpString;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
+
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+@Isolated
+class TokenExchangeConfigTest {
+    private static final String CONFIG_NAME = "token-exchange-auth-test";
+    private final Locale original = Locale.getDefault();
+
+    @AfterEach
+    void restoreDefaults() {
+        Locale.setDefault(original);
+        Config.getInstance().clearConfigCache(CONFIG_NAME);
+    }
+
+    private TokenExchangeConfig load(Map<String, Object> values) {
+        Config.getInstance().putInConfigCache(CONFIG_NAME, values);
+        return TokenExchangeConfig.load(CONFIG_NAME);
+    }
+
+    @Test
+    void parsesDefaultUnderTurkishLocale() {
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+        assertEquals(AuthType.BASIC, load(Map.of("defaultAuthType", "basic")).getDefaultAuthType());
+    }
+
+    @Test
+    void parsesPathMappingUnderTurkishLocale() {
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+        var config = load(Map.of("pathAuthMappings", Map.of("/payments", "basic")));
+        assertEquals(AuthType.BASIC, config.resolveAuthTypeFromPath("/payments/x"));
+    }
+
+    @Test
+    void handlerPreservesHeaderLookupUnderTurkishLocale() throws Exception {
+        Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+        var config = load(Map.of("defaultAuthType", "BASIC", "clientMappings", Map.of("client", "schema")));
+        var exchange = new HttpServerExchange(null);
+        exchange.setRequestPath("/payments");
+        exchange.getRequestHeaders().put(Headers.AUTHORIZATION, "Basic Y2xpZW50OnNlY3JldA==");
+        exchange.getRequestHeaders().put(new HttpString("X-Client-Id"), "client");
+
+        var constructor = Class.forName(TokenExchangeHandler.class.getName() + "$ClientIdBasedRequestParser")
+                .getDeclaredConstructor(HttpServerExchange.class, TokenExchangeConfig.class);
+        constructor.setAccessible(true);
+        var parser = (RequestContext.Parser) constructor.newInstance(exchange, config);
+        assertEquals("client", parser.parseContext().getHeader("X-Client-Id"));
+    }
+
+    @Test
+    void firstConfiguredPrefixWins() {
+        var paths = new LinkedHashMap<String, String>();
+        paths.put("/payments/internal", "jwt_bearer");
+        paths.put("/payments", "basic");
+        var config = load(Map.of("pathAuthMappings", paths));
+        assertEquals(AuthType.JWT_BEARER, config.resolveAuthTypeFromPath("/payments/internal/x"));
+
+        paths.clear();
+        paths.put("/payments", "basic");
+        paths.put("/payments/internal", "jwt_bearer");
+        config = load(Map.of("pathAuthMappings", paths));
+        assertEquals(AuthType.BASIC, config.resolveAuthTypeFromPath("/payments/internal/x"));
+    }
+
+    @Test
+    void acceptsEmptyDefault() {
+        assertNull(load(Map.of("defaultAuthType", "")).getDefaultAuthType());
+    }
+
+    @Test
+    void skipsBlankPathMapping() {
+        var config = load(Map.of("pathAuthMappings", Map.of("/payments", "  ")));
+        assertTrue(config.getPathAuthMappings().isEmpty());
+    }
+
+    @Test
+    void trimsAuthType() {
+        assertEquals(AuthType.BASIC, load(Map.of("defaultAuthType", " basic ")).getDefaultAuthType());
+    }
+
+    @Test
+    void rejectsUnknownAuthType() {
+        Map<String, Object> values = Map.of("defaultAuthType", "unknown");
+        assertThrows(IllegalArgumentException.class, () -> load(values));
+    }
+}
