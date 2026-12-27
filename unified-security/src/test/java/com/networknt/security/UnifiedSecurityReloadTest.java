@@ -269,6 +269,66 @@ class UnifiedSecurityReloadTest {
     }
 
     @ParameterizedTest
+    @CsvSource({
+            "/health/./ready, /health/ready",
+            "/health/../ready, /health/ready",
+            "/health/ready, /health/%2e%2E/ready",
+            "/health/ready, /health/..;v=1/ready",
+            "/health/ready, /health/.%2e%3bv=1/ready",
+            "/orders/x/../admin/1, /orders/x/../admin/1"
+    })
+    void standaloneHandlersRejectDotSegmentsBeforeSkipping(String path, String uri) throws Exception {
+        var settings = new HashMap<>(original);
+        settings.put("skipPathPrefixes", List.of("/health"));
+        settings.put("bootstrapFromKeyService", false);
+        cache.putInConfigCache(SecurityConfig.CONFIG_NAME, settings);
+
+        var jwt = Mockito.mock(AbstractJwtVerifyHandler.class, Mockito.CALLS_REAL_METHODS);
+        var swt = Mockito.mock(AbstractSwtVerifyHandler.class, Mockito.CALLS_REAL_METHODS);
+        Mockito.doReturn(path.startsWith("/health")).when(jwt).isSkipAuth(Mockito.any());
+        HttpHandler next = exchange -> fail("Unexpected downstream call");
+        jwt.setNext(next);
+        swt.setNext(next);
+
+        assertAll(() -> assertPathRejected(jwt, path, uri), () -> assertPathRejected(swt, path, uri));
+        Mockito.verify(jwt, Mockito.never()).isSkipAuth(Mockito.any());
+        Mockito.verify(jwt, Mockito.never()).handleJwt(Mockito.any(), Mockito.any(), Mockito.any(), Mockito.any());
+        Mockito.verify(swt, Mockito.never()).handleSwt(Mockito.any(), Mockito.any(), Mockito.any());
+    }
+
+    private static void assertPathRejected(HttpHandler handler, String path, String uri) throws Exception {
+        var exchange = Mockito.spy(new HttpServerExchange(null).setRequestPath(path).setRequestURI(uri));
+        var sender = Mockito.mock(Sender.class);
+        Mockito.doReturn(sender).when(exchange).getResponseSender();
+        Mockito.doReturn(exchange).when(exchange).endExchange();
+
+        handler.handleRequest(exchange);
+
+        assertEquals(400, exchange.getStatusCode());
+        Mockito.verify(sender).send(Mockito.contains("ERR10099"));
+        Mockito.verify(exchange).endExchange();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"/.well-known", "/file.txt", "/v1.2/a..b"})
+    void standaloneHandlersAllowDotsInNames(String path) throws Exception {
+        var jwt = Mockito.mock(AbstractJwtVerifyHandler.class, Mockito.CALLS_REAL_METHODS);
+        var swt = Mockito.mock(AbstractSwtVerifyHandler.class, Mockito.CALLS_REAL_METHODS);
+        var calls = new AtomicInteger();
+        jwt.setNext(exchange -> calls.incrementAndGet());
+        swt.setNext(exchange -> calls.incrementAndGet());
+        var jwtRequest = new HttpServerExchange(null).setRequestPath(path).setRequestURI(path);
+        var swtRequest = new HttpServerExchange(null).setRequestPath(path).setRequestURI(path);
+        Mockito.doReturn(null).when(jwt).handleJwt(jwtRequest, null, path, null);
+        Mockito.doReturn(null).when(swt).handleSwt(swtRequest, path, null);
+
+        jwt.handleRequest(jwtRequest);
+        swt.handleRequest(swtRequest);
+
+        assertEquals(2, calls.get());
+    }
+
+    @ParameterizedTest
     @CsvSource({"false,false,1", "true,false,0", "false,true,0", "true,true,0"})
     void standaloneHandlersAdvanceOnlyWhileResponseIsOpen(boolean started, boolean complete, int expectedCalls)
             throws Exception {
