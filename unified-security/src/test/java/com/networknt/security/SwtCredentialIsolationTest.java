@@ -112,7 +112,7 @@ class SwtCredentialIsolationTest {
                 concurrent.countDown();
                 if (!concurrent.await(5, TimeUnit.SECONDS)) return;
             }
-            boolean active = form.equals("token=admin") ? path.equals("/admin") : path.equals("/introspect");
+            boolean active = path.equals(form.equals("token=admin") ? "/admin" : "/introspect");
             byte[] response = ("{\"active\":" + active + "}").getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, response.length);
