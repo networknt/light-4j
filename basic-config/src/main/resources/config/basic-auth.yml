@@ -9,6 +9,7 @@ allowAnonymous: ${basic.allowAnonymous:false}
 # Allow the Bearer OAuth 2.0 token authorization to pass to the next handler with paths
 # authorization defined under username bearer. This feature is used in proxy-client
 # that support multiple clients with different authorizations.
+allowBearerToken: ${basic.allowBearerToken:false}
 # List users and passwords, which may be encrypted. Configure paths for each user, including
 # anonymous and bearer when enabled. Missing or empty paths grant no access. Blank entries are ignored.
 # Match whole segments. /orders covers /orders and /orders/1 but excludes /orders-admin.

@@ -59,7 +59,7 @@ public class AccessControlConfig {
             defaultValue = "true",
             description = "Enable Access Control Handler"
     )
-    boolean enabled;
+    boolean enabled = true;
 
     @StringField(
             configFieldName = ACCESS_RULE_LOGIC,
@@ -79,7 +79,7 @@ public class AccessControlConfig {
                     Deny resolved endpoints without access rules by default. Set false to allow those endpoints.
                     REST access control denies unresolved endpoints regardless of this setting."""
     )
-    boolean defaultDeny;
+    boolean defaultDeny = true;
 
     @ArrayField(
             configFieldName = SKIP_PATH_PREFIXES,

@@ -80,7 +80,7 @@ public class McpHandler implements MiddlewareHandler {
         try {
             re = SingletonServiceFactory.getBean(RuleExecutor.class);
         } catch (Exception e) {
-            logger.info("RuleExecutor is not available, access control for MCP tools is disabled.");
+            logger.error("Cannot initialize RuleExecutor for MCP access control ({})", e.getClass().getSimpleName());
         }
         this.ruleExecutor = re;
         if(logger.isInfoEnabled()) logger.info("McpHandler initialized.");
@@ -704,9 +704,9 @@ public class McpHandler implements MiddlewareHandler {
         int separator = endpoint.lastIndexOf('@');
         boolean hasMethod = separator > 0 && separator < endpoint.length() - 1;
         String path = hasMethod ? endpoint.substring(0, separator) : endpoint;
+        if (PathPolicy.matchesPathPrefix(path, prefix)) return true;
         int delimiter = prefix.lastIndexOf('@');
-        if (delimiter < 0) return PathPolicy.matchesPathPrefix(path, prefix);
-        if (!hasMethod || !path.equals(prefix.substring(0, delimiter))) return false;
+        if (delimiter < 0 || !hasMethod || !path.equals(prefix.substring(0, delimiter))) return false;
         String method = prefix.substring(delimiter + 1);
         return method.isEmpty() || method.equalsIgnoreCase(endpoint.substring(separator + 1));
     }
@@ -737,8 +737,9 @@ public class McpHandler implements MiddlewareHandler {
             return true;
         }
         if (ruleExecutor == null) {
-            if(logger.isTraceEnabled()) logger.trace("RuleExecutor not available, skipping access control for endpoint {}", endpoint);
-            return true;
+            logger.error("MCP access control is enabled but RuleExecutor is unavailable");
+            response.put(ERROR, Map.of(CODE, -32001, MESSAGE, "Access denied: rule executor unavailable"));
+            return false;
         }
 
         if (accessControlConfig.getSkipPathPrefixes() != null &&

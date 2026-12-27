@@ -50,4 +50,22 @@ public class BasicAuthConfigTest {
         Assertions.assertEquals(1, user.getPaths().size());
         Assertions.assertEquals("/v1/address", user.getPaths().get(0));
     }
+
+    @Test
+    void packagedSettingsPreserveEveryBinding() throws Exception {
+        // Resolve the production resource directly, even if test resources shadow it.
+        var root = java.nio.file.Path.of(BasicAuthConfig.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        var expected = java.util.Map.of(
+                "enabled", "${basic.enabled:false}",
+                "enableAD", "${basic.enableAD:true}",
+                "allowAnonymous", "${basic.allowAnonymous:false}",
+                "allowBearerToken", "${basic.allowBearerToken:false}",
+                "users", "${basic.users:}");
+        for (String file : java.util.List.of("basic-auth.yaml", "basic-auth.yml")) {
+            try (var input = java.nio.file.Files.newInputStream(root.resolve("config").resolve(file))) {
+                java.util.Map<String, Object> yaml = com.networknt.config.Config.getInstance().getYaml().load(input);
+                Assertions.assertEquals(expected, yaml, file);
+            }
+        }
+    }
 }
