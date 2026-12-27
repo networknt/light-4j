@@ -18,7 +18,7 @@ anonymousPrefixes: ${unified-security.anonymousPrefixes:}
 # [{"prefix":"/salesforce","basic":true,"jwt":true,"apikey":true,"jwkServiceIds":"com.networknt.petstore-1.0.0, com.networknt.market-1.0.0"},{"prefix":"/blackrock","basic":true,"jwt":true,"jwkServiceIds":["com.networknt.petstore-1.0.0","com.networknt.market-1.0.0"]}]
 # format with YAML for readability
 #    path prefix security configuration.
-#    - pathPrefix: /salesforce
+#    - prefix: /salesforce
 #      # indicate if the basic auth is enabled for this path prefix
 #      basic: true
 #      # indicate if the jwt token verification is enabled for this path prefix
