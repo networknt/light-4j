@@ -7,6 +7,7 @@ import com.networknt.config.Config;
 import com.networknt.monad.Result;
 import com.networknt.monad.Success;
 import com.networknt.handler.Handler;
+import com.networknt.handler.MiddlewareHandler;
 import com.networknt.status.Status;
 import io.undertow.Undertow;
 import io.undertow.server.HttpHandler;
@@ -228,9 +229,36 @@ class UnifiedSecurityPolicyTest {
         assertEquals(1, calls.get());
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"basic", "apikey"})
+    void standaloneHandlersCheckPathsBeforeAuthentication(String alias) throws Exception {
+        var cache = Config.getInstance();
+        cache.putInConfigCache("policy-basic", Map.of("enabled", true, "allowAnonymous", true,
+                "users", List.of(Map.of("username", "anonymous", "paths", List.of("/health")))));
+        var handler = (MiddlewareHandler) handlers.get(alias);
+        var calls = new AtomicInteger();
+        handler.setNext(exchange -> calls.incrementAndGet());
+
+        for (String target : List.of("/health/./ready", "/health/../ready", "/health/%2e%2E/ready",
+                "/health/..;v=1/ready", "/health/.%2e%3bv=1/ready", "/apikey/../ready")) {
+            String response = sendRaw(handler, target);
+            assertTrue(response.startsWith("HTTP/1.1 400 "), target + ": " + response);
+            assertTrue(response.contains("ERR10099"), response);
+            assertEquals(0, calls.get(), target);
+        }
+        for (String target : List.of("/health/.well-known", "/health/file.txt")) {
+            assertTrue(sendRaw(handler, target).startsWith("HTTP/1.1 200 "), target);
+        }
+        assertEquals(2, calls.get());
+    }
+
     /** Use a raw socket because HTTP clients can resolve dot segments before sending the request. */
     private String sendRaw(String target) throws Exception {
-        Undertow server = Undertow.builder().addHttpListener(0, "127.0.0.1").setHandler(unified).build();
+        return sendRaw(unified, target);
+    }
+
+    private String sendRaw(HttpHandler handler, String target) throws Exception {
+        Undertow server = Undertow.builder().addHttpListener(0, "127.0.0.1").setHandler(handler).build();
         server.start();
         try (Socket socket = new Socket()) {
             socket.connect(server.getListenerInfo().getFirst().getAddress(), 10_000);
