@@ -667,11 +667,11 @@ public class DefaultConfigLoader implements IConfigLoader{
             s = System.getenv(key);
         }
         if(s == null) {
-            s = System.getenv(key.toUpperCase());
+            s = System.getenv(key.toUpperCase(Locale.ROOT));
         }
         if(s == null) {
             // Linux convention for the environment variables with underscore.
-            s = System.getenv(key.toUpperCase().replaceAll("-", "_"));
+            s = System.getenv(key.toUpperCase(Locale.ROOT).replaceAll("-", "_"));
         }
         return s;
     }

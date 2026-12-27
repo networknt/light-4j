@@ -5,15 +5,19 @@ import com.networknt.config.JsonMapper;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.X509TrustManager;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
+import java.nio.file.Path;
 import java.security.cert.X509Certificate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 public class DefaultConfigLoaderTest {
 
@@ -22,6 +26,38 @@ public class DefaultConfigLoaderTest {
     @BeforeAll
     public static void beforeClass() {
         configLoader = new DefaultConfigLoader();
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"LIGHT-CONFIG-SERVER-URI", "LIGHT_CONFIG_SERVER_URI"})
+    void bootstrapEnvironmentLookupIsIndependentOfLocale(String envKey) throws Exception {
+        String key = DefaultConfigLoader.CONFIG_SERVER_URI;
+        String executable = System.getProperty("os.name").startsWith("Windows") ? "java.exe" : "java";
+        var builder = new ProcessBuilder(
+                Path.of(System.getProperty("java.home"), "bin", executable).toString(),
+                "-Duser.language=tr", "-Duser.country=TR",
+                "-cp", System.getProperty("surefire.test.class.path", System.getProperty("java.class.path")),
+                BootstrapLookupProbe.class.getName()).inheritIO();
+        builder.environment().remove(key);
+        builder.environment().remove("LIGHT-CONFIG-SERVER-URI");
+        builder.environment().remove("LIGHT_CONFIG_SERVER_URI");
+        builder.environment().put(envKey, "https://example.invalid");
+        Process child = builder.start();
+        try {
+            Assertions.assertTrue(child.waitFor(30, TimeUnit.SECONDS), "Bootstrap lookup probe timed out");
+            Assertions.assertEquals(0, child.exitValue(), "Bootstrap lookup failed: " + envKey);
+        } finally {
+            if (child.isAlive()) child.destroyForcibly();
+        }
+    }
+
+    public static class BootstrapLookupProbe {
+        public static void main() {
+            String key = DefaultConfigLoader.CONFIG_SERVER_URI;
+            Assertions.assertEquals("https://example.invalid", DefaultConfigLoader.getPropertyOrEnv(key));
+            System.setProperty(key, "property-value");
+            Assertions.assertEquals("property-value", DefaultConfigLoader.getPropertyOrEnv(key));
+        }
     }
 
     @Test
