@@ -131,7 +131,7 @@ public class ExternalServiceHandler implements MiddlewareHandler {
         }
 
         if(matchedPathPrefix != null) {
-            String endpoint = matchedPathPrefix + "@" + exchange.getRequestMethod().toString().toLowerCase();
+            String endpoint = matchedPathPrefix + "@" + AuditAttachmentUtil.endpointMethod(exchange);
             if(logger.isTraceEnabled()) logger.trace("endpoint = {}", endpoint);
             // handle the url rewrite here. It has to be the right path that applied for external service to do the url rewrite.
             if(config.getUrlRewriteRules() != null && !config.getUrlRewriteRules().isEmpty()) {

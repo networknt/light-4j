@@ -43,7 +43,7 @@ public class SidecarPathPrefixServiceHandler extends PathPrefixServiceHandler {
             String requestPath = exchange.getRequestURI();
             String[] serviceEntry = HandlerUtils.findServiceEntry(HandlerUtils.normalisePath(requestPath), PathPrefixServiceConfig.load().getMapping());
             if(serviceEntry != null)
-                AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, serviceEntry[0] + "@" + exchange.getRequestMethod().toString().toLowerCase());
+                AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, serviceEntry[0] + "@" + AuditAttachmentUtil.endpointMethod(exchange));
             Handler.next(exchange, next);
         }
     }
