@@ -23,6 +23,7 @@ public class TokenVerifier {
         int longest = -1;
         for (Map.Entry<String, String> entry : paths.entrySet()) {
             String prefix = entry.getKey();
+            if (prefix == null || prefix.isBlank()) continue;
             int length = prefix.length();
             if (length > longest && requestPath.startsWith(prefix)
                     && (length == requestPath.length() || prefix.endsWith("/") || requestPath.charAt(length) == '/')) {
@@ -30,7 +31,7 @@ public class TokenVerifier {
                 serviceId = entry.getValue();
             }
         }
-        if (serviceId == null) {
+        if (serviceId == null || serviceId.isBlank()) {
             throw new ConfigException("serviceId cannot be identified in client.yml with the requestPath = " + requestPath);
         }
         return serviceId;

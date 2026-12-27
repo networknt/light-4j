@@ -65,6 +65,7 @@ class SwtCredentialIsolationTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.setExecutor(pool);
         server.createContext("/introspect", this::introspect);
+        server.createContext("/admin", this::introspect);
         server.createContext("/inactive", this::introspect);
         server.start();
     }
@@ -79,8 +80,12 @@ class SwtCredentialIsolationTest {
         if (multiple) {
             var inactive = new HashMap<>(endpoint);
             inactive.put("uri", "/inactive");
+            var admin = new HashMap<>(endpoint);
+            admin.put("uri", "/admin");
+            admin.put("client_id", "admin");
+            admin.put("client_secret", "admin-secret");
             keys.put("client_id", "unmapped");
-            keys.put("serviceIdAuthServers", Map.of("orders-auth", endpoint, "inactive-auth", inactive));
+            keys.put("serviceIdAuthServers", Map.of("orders-auth", endpoint, "inactive-auth", inactive, "admin-auth", admin));
         }
         settings.put("oauth", Map.of("multipleAuthServers", multiple, "token", Map.of("key", keys)));
         cache.clearConfigCache(ClientConfig.CONFIG_NAME);
@@ -107,7 +112,7 @@ class SwtCredentialIsolationTest {
                 concurrent.countDown();
                 if (!concurrent.await(5, TimeUnit.SECONDS)) return;
             }
-            boolean active = path.equals("/introspect");
+            boolean active = form.equals("token=admin") ? path.equals("/admin") : path.equals("/introspect");
             byte[] response = ("{\"active\":" + active + "}").getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().set("Content-Type", "application/json");
             exchange.sendResponseHeaders(200, response.length);
@@ -179,10 +184,16 @@ class SwtCredentialIsolationTest {
         configureClient(true);
         var paths = ClientConfig.get().getPathPrefixServices();
         paths.clear();
-        if (specificFirst) paths.put("/orders/admin", "orders-auth");
-        paths.put("/orders", "missing");
-        if (!specificFirst) paths.put("/orders/admin", "orders-auth");
-        assertTrue(verifier.verifySwt("valid", "/orders/admin/1", null, null, null).isSuccess());
+        if (specificFirst) paths.put("/orders/admin", "admin-auth");
+        paths.put("/orders", "orders-auth");
+        if (!specificFirst) paths.put("/orders/admin", "admin-auth");
+        assertTrue(verifier.verifySwt("admin", "/orders/admin/1", null, null, null).isSuccess());
+        assertCredentials("admin", "admin:admin-secret");
+        assertTrue(verifier.verifySwt("valid", "/orders/1", null, null, null).isSuccess());
+        assertCredentials("valid", "configured:default-secret");
+        assertTrue(verifier.verifySwt("valid", "/orders/admin/1", null, null, null).isFailure());
+        assertTrue(verifier.verifySwt("admin", "/orders/1", null, null, null).isFailure());
+        assertEquals(List.of("/admin", "/introspect", "/admin", "/introspect"), calls);
         var error = assertThrows(ConfigException.class,
                 () -> verifier.verifySwt("other", "/orders-admin", null, null, null));
         assertTrue(error.getMessage().contains("serviceId cannot be identified"));
