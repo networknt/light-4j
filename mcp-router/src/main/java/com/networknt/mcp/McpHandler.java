@@ -2,6 +2,7 @@ package com.networknt.mcp;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.networknt.utility.PathPolicy;
 import com.networknt.access.AccessControlConfig;
 import com.networknt.config.Config;
 import com.networknt.config.JsonMapper;
@@ -79,7 +80,7 @@ public class McpHandler implements MiddlewareHandler {
         try {
             re = SingletonServiceFactory.getBean(RuleExecutor.class);
         } catch (Exception e) {
-            logger.info("RuleExecutor is not available, access control for MCP tools is disabled.");
+            logger.error("Cannot initialize RuleExecutor for MCP access control ({})", e.getClass().getSimpleName());
         }
         this.ruleExecutor = re;
         if(logger.isInfoEnabled()) logger.info("McpHandler initialized.");
@@ -698,6 +699,18 @@ public class McpHandler implements MiddlewareHandler {
         }
     }
 
+    static boolean matchesToolPrefix(String endpoint, String prefix) {
+        if (endpoint == null || prefix == null || prefix.isBlank()) return false;
+        int separator = endpoint.lastIndexOf('@');
+        boolean hasMethod = separator > 0 && separator < endpoint.length() - 1;
+        String path = hasMethod ? endpoint.substring(0, separator) : endpoint;
+        if (PathPolicy.matchesPathPrefix(path, prefix)) return true;
+        int delimiter = prefix.lastIndexOf('@');
+        if (delimiter < 0 || !hasMethod || !path.equals(prefix.substring(0, delimiter))) return false;
+        String method = prefix.substring(delimiter + 1);
+        return method.isEmpty() || method.equalsIgnoreCase(endpoint.substring(separator + 1));
+    }
+
     /**
      * Check fine-grained access control for a tool call using the RuleExecutor.
      * Returns true if access is allowed, false if denied.
@@ -715,24 +728,25 @@ public class McpHandler implements MiddlewareHandler {
         try {
             accessControlConfig = AccessControlConfig.load();
         } catch (Exception e) {
-            // access-control.yml not present or not parseable — skip access control
-            if(logger.isTraceEnabled()) logger.trace("AccessControlConfig not available, skipping access control for endpoint {}", endpoint);
-            return true;
+            logger.error("Cannot load access control configuration, denying tool call ({})", e.getClass().getSimpleName());
+            response.put(ERROR, Map.of(CODE, -32001, MESSAGE, "Access denied: access control configuration unavailable"));
+            return false;
         }
         if (!accessControlConfig.isEnabled()) {
             if(logger.isTraceEnabled()) logger.trace("Access control is disabled, skipping for endpoint {}", endpoint);
             return true;
         }
-        if (ruleExecutor == null) {
-            if(logger.isTraceEnabled()) logger.trace("RuleExecutor not available, skipping access control for endpoint {}", endpoint);
+
+        if (accessControlConfig.getSkipPathPrefixes() != null &&
+                accessControlConfig.getSkipPathPrefixes().stream().anyMatch(prefix -> matchesToolPrefix(endpoint, prefix))) {
+            if(logger.isTraceEnabled()) logger.trace("Skipping access control for tool {} based on skipPathPrefixes", endpoint);
             return true;
         }
 
-        // Check skipPathPrefixes against toolName
-        if (accessControlConfig.getSkipPathPrefixes() != null &&
-                accessControlConfig.getSkipPathPrefixes().stream().anyMatch(endpoint::startsWith)) {
-            if(logger.isTraceEnabled()) logger.trace("Skipping access control for tool {} based on skipPathPrefixes", endpoint);
-            return true;
+        if (ruleExecutor == null) {
+            logger.error("MCP access control is enabled but RuleExecutor is unavailable");
+            response.put(ERROR, Map.of(CODE, -32001, MESSAGE, "Access denied: rule executor unavailable"));
+            return false;
         }
 
         // Build the rule engine payload
