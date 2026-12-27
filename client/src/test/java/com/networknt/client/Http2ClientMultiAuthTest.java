@@ -44,7 +44,7 @@ public class Http2ClientMultiAuthTest extends Http2ClientBase {
     public static final String API_MARKET = "/api/market";
     public static final String KEY = "/oauth2/key";
 
-    static ClientConfig config;
+    private static Map<String, Object> previousClient;
     private static XnioWorker worker;
     static Undertow server1 = null;
     static Undertow server2 = null;
@@ -52,7 +52,9 @@ public class Http2ClientMultiAuthTest extends Http2ClientBase {
 
     @BeforeAll
     public static void beforeClass() throws IOException {
-        config = ClientConfig.get(CONFIG_NAME);
+        Config cache = Config.getInstance();
+        previousClient = cache.getJsonMapConfig(ClientConfig.CONFIG_NAME);
+        cache.putInConfigCache(ClientConfig.CONFIG_NAME, cache.getJsonMapConfig(CONFIG_NAME));
         // Create xnio worker
         final Xnio xnio = Xnio.getInstance();
         final XnioWorker xnioWorker = xnio.createWorker(null, Http2Client.DEFAULT_OPTIONS);
@@ -166,6 +168,7 @@ public class Http2ClientMultiAuthTest extends Http2ClientBase {
 
     @AfterAll
     public static void afterClass() {
+        Config.getInstance().putInConfigCache(ClientConfig.CONFIG_NAME, previousClient);
         worker.shutdown();
         if(server1 != null) {
             try {
