@@ -125,7 +125,8 @@ public final class ClientConfig {
             valueType = String.class,
             description = "If you have multiple OAuth 2.0 providers and use path prefix to decide which OAuth 2.0 server\n" +
                     "to get the token or JWK. If two or more services have the same path, you must use serviceId in\n" +
-                    "the request header to use the serviceId to find the OAuth 2.0 provider configuration."
+                    "the request header to use the serviceId to find the OAuth 2.0 provider configuration.\n" +
+                    "JWT and SWT verification use the longest prefix that matches whole path segments, regardless of order."
     )
     @JsonProperty(ClientConfig.PATH_PREFIX_SERVICES)
     private Map<String, String> pathPrefixServices = null;

@@ -519,7 +519,7 @@
     },
     "pathPrefixServices" : {
       "type" : "object",
-      "description" : "If you have multiple OAuth 2.0 providers and use path prefix to decide which OAuth 2.0 server\nto get the token or JWK. If two or more services have the same path, you must use serviceId in\nthe request header to use the serviceId to find the OAuth 2.0 provider configuration.",
+      "description" : "If you have multiple OAuth 2.0 providers and use path prefix to decide which OAuth 2.0 server\nto get the token or JWK. If two or more services have the same path, you must use serviceId in\nthe request header to use the serviceId to find the OAuth 2.0 provider configuration.\nJWT and SWT verification use the longest prefix that matches whole path segments, regardless of order.",
       "additionalProperties" : {
         "type" : "string"
       }
