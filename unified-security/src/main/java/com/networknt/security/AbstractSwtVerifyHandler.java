@@ -92,6 +92,8 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
         }
         // only UnifiedSecurityHandler will have the jwkServiceIds as the third parameter.
         Status status = handleSwt(exchange, reqPath, null);
+        // Scope verification may have sent a rejection without returning a status.
+        if (exchange.isResponseStarted() || exchange.isComplete()) return;
         if(status != null) {
             setExchangeStatus(exchange, status);
             exchange.endExchange();

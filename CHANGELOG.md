@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Standalone JWT and SWT handlers now stop the chain when verification has already started a response or completed the exchange. This prevents downstream handlers from running after a scope check sends a rejection.
+
 - Service dictionary lookups and proxy, router and sidecar endpoint names now use locale-independent HTTP methods. Router method rewrites accept `OPTIONS` as a source or target, including lowercase `options` under a Turkish locale. See [#2896](https://github.com/networknt/light-4j/issues/2896).
 
 - Access-control rules (`req-acc`) in `rule.endpointRules` now match methods regardless of case, including MCP tool endpoints. Paths must still match in full, including case. An exact key wins, followed by the first configured key differing only in method case. See [#2948](https://github.com/networknt/light-4j/issues/2948).
