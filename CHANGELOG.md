@@ -8,6 +8,8 @@
 
 - JWT and SWT now select the longest matching path prefix on a segment boundary. Blank prefixes are ignored. Use `/` for a catch-all. A blank service ID on the winning prefix fails lookup without falling back. Before upgrading, check overlapping `pathPrefixServices` entries and partial matches such as `/orders` for `/orders-admin`. Requests that relied on a partial match now fail with a server error unless another prefix matches, so add an entry for each of those paths. See [#2926](https://github.com/networknt/light-4j/issues/2926).
 
+- `PathTemplateMatcher.get()` now accepts paths with or without a leading slash. In `handler.yml`, a duplicate route starting with `/` now logs a startup warning and keeps the first chain. A duplicate without the leading slash still stops startup. See [#2890](https://github.com/networknt/light-4j/pull/2890).
+
 - Token exchange preserves path prefix order through Config Server JSON loading and config key injection. Blank default auth types are treated as unset, blank path mappings are skipped with a warning, and surrounding whitespace is trimmed. Auth type, request header and shared config environment variable lookups use locale-independent casing.
   **Before upgrading**, review overlapping paths. The first configured match wins, so list the most specific path first.
 
