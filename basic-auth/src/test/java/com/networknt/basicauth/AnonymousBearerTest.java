@@ -90,6 +90,19 @@ public class AnonymousBearerTest {
     }
 
     @Test
+    void anonymousAndBearerPathsRejectSiblingNames() throws Exception {
+        try (var client = java.net.http.HttpClient.newHttpClient()) {
+            for (boolean bearer : new boolean[]{false, true}) {
+                var request = java.net.http.HttpRequest.newBuilder(URI.create("http://localhost:17352/v2/petstore"))
+                        .timeout(java.time.Duration.ofSeconds(5));
+                if (bearer) request.header("Authorization", "Bearer token");
+                var response = client.send(request.build(), java.net.http.HttpResponse.BodyHandlers.discarding());
+                Assertions.assertEquals(401, response.statusCode(), "bearer=" + bearer);
+            }
+        }
+    }
+
+    @Test
     public void testWithAnonymousWrongPath() throws Exception {
         final Http2Client client = Http2Client.getInstance();
         final CountDownLatch latch = new CountDownLatch(1);

@@ -19,6 +19,7 @@ package com.networknt.basicauth;
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
 import com.networknt.ldap.LdapUtil;
+import com.networknt.utility.PathPolicy;
 import com.networknt.utility.StringUtils;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
@@ -125,7 +126,7 @@ public class BasicAuthHandler implements MiddlewareHandler {
             List<String> paths = config.getUsers().get(BasicAuthConfig.ANONYMOUS).getPaths();
             boolean match = false;
             for (String path : paths) {
-                if (requestPath.startsWith(path)) {
+                if (PathPolicy.matchesPathPrefix(requestPath, path)) {
                     match = true;
                     break;
                 }
@@ -222,7 +223,7 @@ public class BasicAuthHandler implements MiddlewareHandler {
             if(logger.isTraceEnabled()) logger.trace("Basic username and password validation is done.");
             boolean match = false;
             for (String path : user.getPaths()) {
-                if (requestPath.startsWith(path)) {
+                if (PathPolicy.matchesPathPrefix(requestPath, path)) {
                     match = true;
                     break;
                 }
@@ -293,7 +294,7 @@ public class BasicAuthHandler implements MiddlewareHandler {
         }
 
         for (String path : user.getPaths()) {
-            if (requestPath.startsWith(path)) {
+            if (PathPolicy.matchesPathPrefix(requestPath, path)) {
                 return true;
             }
         }

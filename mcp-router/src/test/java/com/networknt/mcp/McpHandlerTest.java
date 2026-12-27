@@ -90,6 +90,45 @@ public class McpHandlerTest {
     }
 
     @ParameterizedTest
+    @CsvSource({"/tools,/tools/weather@call,true", "/tools/,/tools/weather@call,true",
+            "/tools,/tools-admin@call,false", "/tools@call,/tools@read,false",
+            "/tools,/tools@other@call,false", "/,/tools@call,true"})
+    void toolPathsRespectSegmentsAndMethodSuffix(String prefix, String endpoint, boolean expected) {
+        Assertions.assertEquals(expected, McpHandler.matchesToolPrefix(endpoint, prefix));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"getWea,false", "getWeather,true", "getWeather@call,true", "getWeather@ca,false", "'',false"})
+    void toolSkipRequiresWholeEndpoint(String prefix, boolean skip) throws Exception {
+        AccessControlConfig config = AccessControlConfig.load();
+        var original = config.getSkipPathPrefixes();
+        boolean enabled = config.isEnabled();
+        boolean deny = config.isDefaultDeny();
+        var executor = new MultiThreadRuleExecutor(Map.of(), new RuleEngine(Map.of(), null) {}) {};
+        executor.setEndpointRules(Map.of());
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            config.setEnabled(true);
+            config.setDefaultDeny(true);
+            config.setSkipPathPrefixes(List.of(prefix));
+            testRuleExecutor.accessExecutor = executor;
+            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/mcp"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("""
+                            {"jsonrpc":"2.0","method":"tools/call","params":{"name":"weather","arguments":{}},"id":3}
+                            """))
+                    .build();
+            String body = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(body.contains(skip ? "temperature" : "Access denied"), body);
+        } finally {
+            config.setSkipPathPrefixes(original);
+            testRuleExecutor.accessExecutor = null;
+            config.setDefaultDeny(deny);
+            config.setEnabled(enabled);
+        }
+    }
+
+    @ParameterizedTest
     @CsvSource({"CALL,true", "call,true", "CaLl,true", "CALL,false", "call,false", "CaLl,false"})
     void toolAccessUsesConfiguredRuleInsteadOfMissingRuleDefault(String method, boolean defaultDeny) throws Exception {
         AccessControlConfig config = AccessControlConfig.load();
