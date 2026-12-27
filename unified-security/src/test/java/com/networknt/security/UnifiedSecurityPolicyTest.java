@@ -297,6 +297,48 @@ class UnifiedSecurityPolicyTest {
         assertTrue(handler.handleApiKey(exchange, "/apikey"));
     }
 
+    @ParameterizedTest
+    @CsvSource({"/public,public,true", "/public,public/x,true", "/public,public-admin,false",
+            "/assets/,assets,false", "/assets/,assets/x,true", "/,other,true", "'',other,false"})
+    void swtSkipsOnlyWholeSegments(String prefix, String path, boolean skip) throws Exception {
+        Config cache = Config.getInstance();
+        var original = SecurityConfig.load().getMappedConfig();
+        var settings = new HashMap<>(original);
+        settings.put("skipPathPrefixes", List.of(prefix));
+        var oldConfig = AbstractSwtVerifyHandler.config;
+        var oldVerifier = AbstractSwtVerifyHandler.swtVerifier;
+        try {
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, settings);
+            var handler = (AbstractSwtVerifyHandler) handlers.get("swt");
+            var calls = new AtomicInteger();
+            handler.setNext(exchange -> calls.incrementAndGet());
+            handler.handleRequest(request(path, SWT));
+            assertEquals(1, calls.get());
+            assertEquals(skip ? null : "swt", verifiedBy);
+        } finally {
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, original);
+            AbstractSwtVerifyHandler.config = oldConfig;
+            AbstractSwtVerifyHandler.swtVerifier = oldVerifier;
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"orders,jwt", "orders/x,jwt", "orders/special,jwt", "orders-admin,sjwt",
+            "assets,sjwt", "assets/x,jwt", "other,sjwt"})
+    void unifiedUsesFirstMatchingSegmentPrefix(String path, String expected) throws Exception {
+        UnifiedSecurityConfig.load().setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(
+                Map.of("prefix", "/orders", "jwt", true),
+                Map.of("prefix", "/orders/special", "sjwt", true),
+                Map.of("prefix", "/orders-admin", "sjwt", true),
+                Map.of("prefix", "/assets/", "jwt", true),
+                Map.of("prefix", "", "jwt", true),
+                Map.of("prefix", "/", "sjwt", true))));
+        assertNull(unified.verifyUnifiedSecurity(request(path, JWT)));
+        assertEquals(expected, verifiedBy);
+    }
+
     @Test
     void anonymousPrefixesRespectSegmentBoundaries() throws Exception {
         for (String path : List.of("health", "health/live", "public/", "public/page")) {

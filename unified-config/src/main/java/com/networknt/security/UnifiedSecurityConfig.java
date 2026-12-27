@@ -54,7 +54,7 @@ public class UnifiedSecurityConfig {
             items = String.class,
             description = "Anonymous prefixes bypass authentication and match whole path segments. /health covers /health/live\n" +
                           "but does not cover /healthcare. Empty entries are ignored. A trailing slash matches descendants.\n" +
-                          "pathPrefixAuths still uses plain prefix matching. Use a JSON array, comma-separated string or YAML list."
+                          "pathPrefixAuths also matches whole segments in configuration order. Use a JSON array, comma-separated string or YAML list."
     )
     List<String> anonymousPrefixes;
 
@@ -75,7 +75,7 @@ public class UnifiedSecurityConfig {
                     "[{\"prefix\":\"/salesforce\",\"basic\":true,\"jwt\":true,\"apikey\":true,\"jwkServiceIds\":\"com.networknt.petstore-1.0.0, com.networknt.market-1.0.0\"},{\"prefix\":\"/blackrock\",\"basic\":true,\"jwt\":true,\"jwkServiceIds\":[\"com.networknt.petstore-1.0.0\",\"com.networknt.market-1.0.0\"]}]\n" +
                     "format with YAML for readability\n" +
                     "   path prefix security configuration.\n" +
-                    "   - pathPrefix: /salesforce\n" +
+                    "   - prefix: /salesforce\n" +
                     "     # indicate if the basic auth is enabled for this path prefix\n" +
                     "     basic: true\n" +
                     "     # indicate if the jwt token verification is enabled for this path prefix\n" +
@@ -154,22 +154,22 @@ public class UnifiedSecurityConfig {
     public boolean isAnonymousPath(String path) {
         if (anonymousPrefixes == null) return false;
         for (String prefix : anonymousPrefixes) {
-            if (matchesAnonymousPrefix(path, prefix)) return true;
+            if (matchesPathPrefix(path, prefix)) return true;
         }
         return false;
     }
 
-    private static boolean matchesAnonymousPrefix(String path, String prefix) {
-        return prefix != null && !prefix.isEmpty() && path.startsWith(prefix)
+    /** Match an exact path or a descendant, preserving the boundary supplied by a trailing slash. */
+    public static boolean matchesPathPrefix(String path, String prefix) {
+        return path != null && prefix != null && !prefix.isBlank() && path.startsWith(prefix)
                 && (path.length() == prefix.length() || prefix.endsWith("/") || path.charAt(prefix.length()) == '/');
     }
 
-    /** Protected prefixes still use raw startsWith matching, including for HMAC. */
+    /** Anonymous and HMAC paths must be disjoint regardless of which prefix is more specific. */
     public void validateAnonymousOverlap(String protectedPrefix, String rulePath) {
         if (anonymousPrefixes == null) return;
         for (String anonymous : anonymousPrefixes) {
-            if (anonymous != null && !anonymous.isEmpty()
-                    && (anonymous.startsWith(protectedPrefix) || matchesAnonymousPrefix(protectedPrefix, anonymous))) {
+            if (matchesPathPrefix(anonymous, protectedPrefix) || matchesPathPrefix(protectedPrefix, anonymous)) {
                 throw new ConfigException(rulePath + " overlaps anonymous prefix " + anonymous + '.');
             }
         }
@@ -253,13 +253,14 @@ public class UnifiedSecurityConfig {
                 if(logger.isTraceEnabled()) logger.trace("pathPrefixAuth s = " + s);
                 if(s.startsWith("[")) {
                     // json format
+                    List<Map<String, Object>> values;
                     try {
-                        List<Map<String, Object>> values = Config.getInstance().getMapper().readValue(s, new TypeReference<>() {});
-                        pathPrefixAuths = populatePathPrefixAuths(values);
+                        values = Config.getInstance().getMapper().readValue(s, new TypeReference<>() {});
                     } catch (Exception e) {
                         logger.error("could not parse the pathPrefixAuths json with a list of string and object.", e);
                         throw new ConfigException("could not parse the pathPrefixAuths json with a list of string and object.");
                     }
+                    pathPrefixAuths = populatePathPrefixAuths(values);
                 } else {
                     throw new ConfigException("pathPrefixAuths must be a list of string object map.");
                 }
@@ -291,9 +292,18 @@ public class UnifiedSecurityConfig {
 
     public static List<UnifiedPathPrefixAuth> populatePathPrefixAuths(List<Map<String, Object>> values) {
         List<UnifiedPathPrefixAuth> pathPrefixAuths = new ArrayList<>();
-        for(Map<String, Object> value: values) {
+        for (int index = 0; index < values.size(); index++) {
+            Map<String, Object> value = values.get(index);
+            if (value == null || !(value.get(PREFIX) instanceof String prefix)) {
+                String hint = value != null && value.containsKey("pathPrefix") ? " Use 'prefix' instead of 'pathPrefix'." : "";
+                throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "].prefix is required and must be a string." + hint);
+            }
+            if (prefix.isBlank()) {
+                logger.warn("Ignoring blank pathPrefixAuths[{}].prefix", index);
+                continue;
+            }
             UnifiedPathPrefixAuth unifiedPathPrefixAuth = new UnifiedPathPrefixAuth();
-            unifiedPathPrefixAuth.setPrefix((String)value.get(PREFIX));
+            unifiedPathPrefixAuth.setPrefix(prefix);
             unifiedPathPrefixAuth.setBasic(value.get(BASIC) == null ? false : (Boolean)value.get(BASIC));
             unifiedPathPrefixAuth.setJwt(value.get(JWT) == null ? false : (Boolean)value.get(JWT));
             unifiedPathPrefixAuth.setSjwt(value.get(SJWT) == null ? false : (Boolean)value.get(SJWT));
@@ -340,8 +350,8 @@ public class UnifiedSecurityConfig {
 
             for (int earlier = 0; earlier < index; earlier++) {
                 String earlierPrefix = pathPrefixAuths.get(earlier).getPrefix();
-                if (earlierPrefix != null && (rule.getPrefix().startsWith(earlierPrefix)
-                        || earlierPrefix.startsWith(rule.getPrefix())))
+                if (matchesPathPrefix(rule.getPrefix(), earlierPrefix)
+                        || matchesPathPrefix(earlierPrefix, rule.getPrefix()))
                     throw new ConfigException(path + " is shadowed by earlier prefix " + earlierPrefix + '.');
             }
             validateAnonymousOverlap(rule.getPrefix(), path);

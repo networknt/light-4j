@@ -100,7 +100,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         }
         if (config.getPathPrefixAuths() != null) {
             for (UnifiedPathPrefixAuth policy : config.getPathPrefixAuths()) {
-                if (path.startsWith(policy.getPrefix())) {
+                if (UnifiedSecurityConfig.matchesPathPrefix(path, policy.getPrefix())) {
                     return authenticate(exchange, path, policy);
                 }
             }

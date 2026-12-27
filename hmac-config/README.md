@@ -101,8 +101,14 @@ and configure the application chain:
        hmacProfile: github
    ```
 
-   Java uses ordered first-prefix matching. Avoid shadowing the HMAC route or
-   overlapping `anonymousPrefixes`. HMAC can be used alone, with JWT, or with API key. HMAC plus both JWT
+   The first policy matching a whole path segment wins. For example, `/webhook`
+   covers `/webhook` and `/webhook/x`, while `/webhook-ci` needs its own policy
+   or a later fallback. A trailing slash matches descendants. Startup rejects an
+   HMAC prefix that overlaps an earlier policy or an anonymous prefix in either
+   direction. Put a `/` fallback last. Use `prefix` for every policy. A missing
+   key stops startup and a blank value logs a warning and skips the entry.
+
+   HMAC can be used alone, with JWT, or with API key. HMAC plus both JWT
    and API key is rejected, as are combinations with Basic, SJWT or SWT.
 
 For replay-enabled profiles, copy the replay-store binding from

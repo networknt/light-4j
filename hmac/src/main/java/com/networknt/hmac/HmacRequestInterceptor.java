@@ -128,7 +128,7 @@ public final class HmacRequestInterceptor implements RequestInterceptor {
     private UnifiedPathPrefixAuth firstMatch(String requestPath, UnifiedSecurityConfig config) {
         if (config.getPathPrefixAuths() != null) {
             for (UnifiedPathPrefixAuth rule : config.getPathPrefixAuths()) {
-                if (rule.getPrefix() != null && requestPath.startsWith(rule.getPrefix()))
+                if (UnifiedSecurityConfig.matchesPathPrefix(requestPath, rule.getPrefix()))
                     return rule;
             }
         }
