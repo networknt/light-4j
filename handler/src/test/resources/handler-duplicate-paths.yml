@@ -1,0 +1,29 @@
+enabled: true
+handlers:
+  - com.networknt.handler.DuplicatePathChainTest$FirstHandler@first
+  - com.networknt.handler.DuplicatePathChainTest$SecondHandler@second
+paths:
+  - path: '/duplicate/{id}'
+    method: GET
+    exec: [first]
+  - path: '/duplicate/{id}'
+    method: GET
+    exec: [second]
+  - path: '/duplicate/{id}'
+    method: POST
+    exec: [second]
+  - path: '/empty'
+    method: GET
+    exec: []
+  - path: '/empty'
+    method: GET
+    exec: [first]
+  - path: 'reverse/{id}'
+    method: GET
+    exec: [second]
+  - path: '/reverse/{id}'
+    method: GET
+    exec: [first]
+additionalPaths:
+  - source: com.networknt.handler.DuplicatePathChainTest$DuplicateSource
+    exec: [second]
