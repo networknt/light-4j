@@ -1,6 +1,7 @@
 package com.networknt.security;
 
 import tools.jackson.core.type.TypeReference;
+import com.networknt.utility.PathPolicy;
 import com.networknt.config.Config;
 import com.networknt.config.ConfigException;
 import com.networknt.config.schema.ArrayField;
@@ -161,8 +162,7 @@ public class UnifiedSecurityConfig {
 
     /** Match an exact path or a descendant, preserving the boundary supplied by a trailing slash. */
     public static boolean matchesPathPrefix(String path, String prefix) {
-        return path != null && prefix != null && !prefix.isBlank() && path.startsWith(prefix)
-                && (path.length() == prefix.length() || prefix.endsWith("/") || path.charAt(prefix.length()) == '/');
+        return PathPolicy.matchesPathPrefix(path, prefix);
     }
 
     /** Anonymous and HMAC paths must be disjoint regardless of which prefix is more specific. */

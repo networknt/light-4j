@@ -2,7 +2,9 @@ package com.networknt.apikey;
 
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.handler.RequestPathValidator;
 import com.networknt.utility.HashUtil;
+import com.networknt.utility.PathPolicy;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
@@ -70,6 +72,11 @@ public class ApiKeyHandler implements MiddlewareHandler {
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
+        if (RequestPathValidator.hasDotSegment(exchange)) {
+            setExchangeStatus(exchange, RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
+            exchange.endExchange();
+            return;
+        }
         if(logger.isDebugEnabled()) logger.debug("ApiKeyHandler.handleRequest starts.");
         String requestPath = exchange.getRequestPath();
         if(handleApiKey(exchange, requestPath)) {
@@ -95,11 +102,14 @@ public class ApiKeyHandler implements MiddlewareHandler {
         ApiKeyConfig config = ApiKeyConfig.load(configName);
         if (config.getPathPrefixAuths() != null) {
             boolean matched = false;
-            boolean found = false;
+            boolean protectedPath = false;
             // iterate all the ApiKey entries to find if any of them matches the request path.
             for(ApiKey apiKey: config.getPathPrefixAuths()) {
-                if(requestPath.startsWith(apiKey.getPathPrefix())) {
-                    found = true;
+                String prefix = apiKey.getPathPrefix();
+                // Keep legacy coverage for denial only. Otherwise standalone mode would
+                // pass previously protected sibling paths through without a key.
+                if (prefix != null && requestPath.startsWith(prefix)) protectedPath = true;
+                if (PathPolicy.matchesPathPrefix(requestPath, prefix)) {
                     // found the matched prefix, validate the apiKey by getting the header and compare.
                     String k = exchange.getRequestHeaders().getFirst(apiKey.getHeaderName());
                     if(config.hashEnabled) {
@@ -126,7 +136,7 @@ public class ApiKeyHandler implements MiddlewareHandler {
                     }
                 }
             }
-            if(!found) {
+            if (!protectedPath) {
                 return allowUnconfiguredPath(exchange, requestPath);
             }
             if(!matched) {
