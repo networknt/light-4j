@@ -75,6 +75,11 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
+        if (UnifiedSecurityHandler.hasAmbiguousPath(exchange)) {
+            setExchangeStatus(exchange, new Status(UnifiedSecurityHandler.AMBIGUOUS_REQUEST_PATH));
+            exchange.endExchange();
+            return;
+        }
         currentVerifier();
         if (logger.isDebugEnabled())
             logger.debug("SwtVerifyHandler.handleRequest starts.");

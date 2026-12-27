@@ -103,6 +103,11 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
     @Override
     @SuppressWarnings("unchecked")
     public void handleRequest(final HttpServerExchange exchange) throws Exception {
+        if (UnifiedSecurityHandler.hasAmbiguousPath(exchange)) {
+            setExchangeStatus(exchange, new Status(UnifiedSecurityHandler.AMBIGUOUS_REQUEST_PATH));
+            exchange.endExchange();
+            return;
+        }
         currentConfig();
         if (logger.isDebugEnabled())
             logger.debug("JwtVerifyHandler.handleRequest starts.");
