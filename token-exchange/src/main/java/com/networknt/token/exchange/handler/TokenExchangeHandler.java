@@ -32,6 +32,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -119,7 +120,7 @@ public class TokenExchangeHandler implements MiddlewareHandler {
             // Build context from exchange headers and path
             Map<String, String> headers = new HashMap<>();
             exchange.getRequestHeaders().forEach(header ->
-                headers.put(header.getHeaderName().toString().toLowerCase(),
+                headers.put(header.getHeaderName().toString().toLowerCase(Locale.ROOT),
                            exchange.getRequestHeaders().getFirst(header.getHeaderName()))
             );
 

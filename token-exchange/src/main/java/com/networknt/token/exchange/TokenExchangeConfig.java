@@ -7,9 +7,13 @@ import com.networknt.config.schema.*;
 import com.networknt.server.ModuleRegistry;
 import com.networknt.token.exchange.extract.AuthType;
 import com.networknt.token.exchange.schema.TokenSchema;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @ConfigSchema(
@@ -23,6 +27,7 @@ import java.util.Map;
         }
 )
 public class TokenExchangeConfig {
+    private static final Logger logger = LoggerFactory.getLogger(TokenExchangeConfig.class);
 
     public static final String ENABLED_FIELD = "enabled";
     public static final String CONFIG_NAME = "token-exchange";
@@ -290,11 +295,13 @@ public class TokenExchangeConfig {
 
     private void setPathAuthMappingsFromConfig(final Object value) {
         if (value instanceof Map) {
-            final var pathMappings = new HashMap<String, AuthType>();
+            final var pathMappings = new LinkedHashMap<String, AuthType>();
             for (final var entry : ((Map<String, Object>) value).entrySet()) {
                 final var authType = parseAuthType(entry.getValue());
                 if (authType != null) {
                     pathMappings.put(entry.getKey(), authType);
+                } else if (entry.getValue() instanceof String) {
+                    logger.warn("Skipping blank auth type for path {}", entry.getKey());
                 }
             }
             setPathAuthMappings(pathMappings);
@@ -306,8 +313,8 @@ public class TokenExchangeConfig {
             return auth;
         }
 
-        if (value instanceof String authStr) {
-            return AuthType.valueOf(authStr.toUpperCase());
+        if (value instanceof String authStr && !authStr.isBlank()) {
+            return AuthType.valueOf(authStr.strip().toUpperCase(Locale.ROOT));
         }
 
         return null;

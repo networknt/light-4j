@@ -19,7 +19,8 @@ package com.networknt.config;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.HashMap;
-import java.util.Iterator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -47,34 +48,44 @@ public class CentralizedManagement {
     // Search the config map recursively, expand List and Map level by level util no further expand
     private static void merge(boolean decrypt, Object m1) {
         if (m1 instanceof Map) {
-            Iterator<Object> fieldNames = ((Map<Object, Object>) m1).keySet().iterator();
-            String fieldName = null;
-            Map<String, Object> mapWithInjectedKey = new HashMap<>();
-            while (fieldNames.hasNext()) {
-                fieldName = String.valueOf(fieldNames.next());
-                Object field1 = ((Map<String, Object>) m1).get(fieldName);
-                if (field1 != null) {
-                    if (field1 instanceof Map || field1 instanceof List) {
-                        merge(decrypt, field1);
-                    // Overwrite previous value when the field1 can not be expanded further
-                    } else if (field1 instanceof String) {
-                        // Retrieve values from ConfigInjection.class
-                        Object injectValue = ConfigInjection.getInjectValue((String) field1, decrypt);
-                        ((Map<String, Object>) m1).put(fieldName, injectValue);
-                    }
+            Map<Object, Object> fields = (Map<Object, Object>) m1;
+            Map<String, String> renamedKeys = null;
+            for (Object key : fields.keySet()) {
+                String fieldName = String.valueOf(key);
+                Object value = fields.get(fieldName);
+                Object resolved = value;
+                if (value instanceof Map || value instanceof List) {
+                    merge(decrypt, value);
+                } else if (value instanceof String stringValue) {
+                    resolved = ConfigInjection.getInjectValue(stringValue, decrypt);
                 }
-                // post order, in case the key of configuration can also be injected.
+
                 Object injectedFieldName = ConfigInjection.getInjectValue(fieldName, decrypt);
-                // only inject when key has been changed
                 if (!fieldName.equals(injectedFieldName)) {
                     validateInjectedFieldName(fieldName, injectedFieldName);
-                    // the map is unmodifiable during iterator, so put in another map and put it back after iteration.
-                    mapWithInjectedKey.put((String)ConfigInjection.getInjectValue(fieldName, decrypt), field1);
-                    fieldNames.remove();
+                    if (renamedKeys == null) {
+                        renamedKeys = new HashMap<>();
+                    }
+                    // Preserve the original string value for an injected key.
+                    renamedKeys.put(fieldName, (String) injectedFieldName);
+                } else if (value instanceof String) {
+                    fields.put(fieldName, resolved);
                 }
             }
-            // put back those updated keys
-            ((Map<String, Object>) m1).putAll(mapWithInjectedKey);
+            if (renamedKeys != null) {
+                var injectedNames = new HashSet<>(renamedKeys.values());
+                Map<Object, Object> ordered = new LinkedHashMap<>();
+                for (var entry : fields.entrySet()) {
+                    Object key = entry.getKey();
+                    // Skip colliding literals so the injected entry keeps its position and value.
+                    String injected = renamedKeys.get(key);
+                    if (injected != null || !injectedNames.contains(key)) {
+                        ordered.put(injected != null ? injected : key, entry.getValue());
+                    }
+                }
+                fields.clear();
+                fields.putAll(ordered);
+            }
         } else if (m1 instanceof List) {
             for (int i = 0; i < ((List<Object>) m1).size(); i++) {
                 Object field1 = ((List<Object>) m1).get(i);

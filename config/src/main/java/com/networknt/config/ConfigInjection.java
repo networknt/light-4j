@@ -21,6 +21,7 @@ import com.networknt.decrypt.Decryptor;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -196,7 +197,7 @@ public class ConfigInjection {
             // only if the flag is set to false, then don't convert.
             return input;
         }
-        return input.replaceAll("[^A-Za-z0-9]", "_").toUpperCase();
+        return input.replaceAll("[^A-Za-z0-9]", "_").toUpperCase(Locale.ROOT);
     }
 
     /**
