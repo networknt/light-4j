@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Service dictionary lookups and proxy, router and sidecar endpoint names now use locale-independent HTTP methods. Router method rewrites accept `OPTIONS` as a source or target, including lowercase `options` under a Turkish locale. See [#2896](https://github.com/networknt/light-4j/issues/2896).
+
 - Access-control rules (`req-acc`) in `rule.endpointRules` now match methods regardless of case, including MCP tool endpoints. Paths must still match in full, including case. An exact key wins, followed by the first configured key differing only in method case. See [#2948](https://github.com/networknt/light-4j/issues/2948).
   **Before upgrading**, review previously skipped rules and duplicate method spellings. With `defaultDeny: false`, a matching rule can now deny a previously allowed request. With `defaultDeny: true`, a matching rule can now allow a previously denied request.
 
