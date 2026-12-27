@@ -10,7 +10,7 @@
     },
     "anonymousPrefixes" : {
       "type" : "array",
-      "description" : "Anonymous prefixes bypass authentication and match whole path segments. /health covers /health/live\nbut does not cover /healthcare. Empty entries are ignored. A trailing slash matches descendants.\npathPrefixAuths still uses plain prefix matching. Use a JSON array, comma-separated string or YAML list.",
+      "description" : "Anonymous prefixes bypass authentication and match whole path segments. /health covers /health/live\nbut does not cover /healthcare. Empty entries are ignored. A trailing slash matches descendants.\npathPrefixAuths also matches whole segments in configuration order. Use a JSON array, comma-separated string or YAML list.",
       "items" : {
         "type" : "string"
       }
