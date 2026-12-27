@@ -97,10 +97,7 @@ public class PathPrefixServiceHandler implements MiddlewareHandler {
                 logger.trace("serviceEntry found and endpoint is set to = '{}@{}'", serviceEntry[0], httpMethod);
             AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, serviceEntry[0] + "@" + httpMethod);
         } else {
-            if (logger.isTraceEnabled())
-                logger.trace("serviceEntry is null and endpoint is set to = '{}@{}'", Constants.UNKNOWN, httpMethod);
-            // at this moment, we don't have a way to reliably determine the endpoint.
-            AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, Constants.UNKNOWN + "@" + httpMethod);
+            AuditAttachmentUtil.recordUnknownEndpoint(exchange, httpMethod);
         }
     }
 

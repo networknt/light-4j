@@ -1,6 +1,7 @@
 package com.networknt.handler;
 
 import com.networknt.httpstring.AttachmentConstants;
+import com.networknt.utility.Constants;
 import io.undertow.server.HttpServerExchange;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -22,6 +23,13 @@ public class AuditAttachmentUtil {
     /** Returns the lowercase HTTP method used in endpoint names and service lookups. */
     public static String endpointMethod(HttpServerExchange exchange) {
         return exchange.getRequestMethod().toString().toLowerCase(Locale.ROOT);
+    }
+
+    /** Records the fallback endpoint when no service mapping matches the request. */
+    public static void recordUnknownEndpoint(HttpServerExchange exchange, String httpMethod) {
+        String endpoint = Constants.UNKNOWN + "@" + httpMethod;
+        logger.trace("No matching service entry, setting endpoint to '{}'", endpoint);
+        populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, endpoint);
     }
 
     /**
