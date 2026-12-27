@@ -84,11 +84,11 @@ public class BasicAuthConfig {
     @MapField(
             configFieldName = USERS,
             externalizedKeyName = USERS,
-            description = "usernames and passwords in a list, the password can be encrypted like user2 in test.\n" +
-                    "As we are supporting multiple users, so leave the passwords in this file with users.\n" +
-                    "For each user, you can specify a list of optional paths that this user is allowed to\n" +
-                    "access. A special user anonymous can be used to set the paths for client without an\n" +
-                    "authorization header. The paths are optional and used for proxy only to authorize.\n",
+            description = """
+                    List users and passwords, which may be encrypted. Configure paths for each user, including
+                    anonymous and bearer when enabled. Missing or empty paths grant no access. Blank entries are ignored.
+                    Match whole segments. /orders covers /orders and /orders/1 but excludes /orders-admin.
+                    A trailing slash matches descendants only. Use / for all absolute paths.""",
             valueType = UserAuth.class
     )
     Map<String, UserAuth> users;  // the key is the username to locate the object
