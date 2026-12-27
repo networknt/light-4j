@@ -271,10 +271,18 @@ class SwtCredentialIsolationTest {
                     return List.of();
                 }
             };
-            assertNull(handler.handleSwt(exchange, "/orders", null));
-            assertNull(headers.getFirst("X-Client-Id"));
-            assertNull(headers.getFirst("X-Client-Secret"));
-            assertEquals("Bearer " + primary, headers.getFirst(Headers.AUTHORIZATION));
+            exchange.setRequestPath("/orders");
+            var forwarded = new java.util.concurrent.atomic.AtomicBoolean();
+            handler.setNext(request -> {
+                var downstream = request.getRequestHeaders();
+                assertNull(downstream.getFirst("X-Client-Id"));
+                assertNull(downstream.getFirst("X-Client-Secret"));
+                assertEquals("Bearer " + primary, downstream.getFirst(Headers.AUTHORIZATION));
+                forwarded.set(true);
+            });
+            handler.handleRequest(exchange);
+            assertTrue(forwarded.get());
+            org.mockito.Mockito.verify(stub).verifySwt(primary, "/orders", null, "client", secret);
             if (withScope) org.mockito.Mockito.verify(stub).verifySwt(scope, "/orders", null, "client", secret);
         } finally {
             AbstractSwtVerifyHandler.swtVerifier = oldVerifier;
