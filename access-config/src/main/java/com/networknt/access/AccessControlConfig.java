@@ -64,21 +64,20 @@ public class AccessControlConfig {
     @StringField(
             configFieldName = ACCESS_RULE_LOGIC,
             externalizedKeyName = ACCESS_RULE_LOGIC,
-            defaultValue = "any",
+            defaultValue = "all",
             description = """
-                    If there are multiple rules, the logic to combine them can be any or all. The default is any, and it
-                    means that any rule is satisfied, the access is granted. If all is set, all rules must be satisfied."""
+                    The standard executor runs access rules in parallel and requires all rules to pass.
+                    This legacy setting is ignored by the standard executor, even when set to any."""
     )
-    String accessRuleLogic;
+    String accessRuleLogic = "all";
 
     @BooleanField(
             configFieldName = DEFAULT_DENY,
             externalizedKeyName = DEFAULT_DENY,
             defaultValue = "true",
             description = """
-                    If there is no access rule defined for the endpoint, default access is denied. Users can overwrite
-                    this default action by setting this config value to false. If true, the handle will force users to
-                    define the rules for each endpoint when the access control handler is enabled."""
+                    Deny resolved endpoints without access rules by default. Set false to allow those endpoints.
+                    REST access control denies unresolved endpoints regardless of this setting."""
     )
     boolean defaultDeny;
 
@@ -86,11 +85,10 @@ public class AccessControlConfig {
             configFieldName = SKIP_PATH_PREFIXES,
             externalizedKeyName = SKIP_PATH_PREFIXES,
             description = """
-                    Define a list of path prefixes to skip the access-control to ease the configuration for the handler.yml
-                    so that users can define some endpoint without fine-grained access-control security even through it uses
-                    the default chain. This is useful if some endpoints want to skip the fine-grained access control in the
-                    application. The format is a list of strings separated with commas or a JSON list in values.yml definition
-                    from config server, or you can use yaml format in externalized access-control.yml file.""",
+                    Skip whole path segments. /health covers /health and /health/live but excludes /health-admin.
+                    A trailing slash matches descendants only. Blank entries are ignored. Use / for all absolute paths.
+                    For MCP, path@method matches an exact tool path and a case-insensitive method. A trailing @
+                    matches that exact tool with any method. Supply a YAML list, JSON array or comma-separated string.""",
             items = String.class
     )
     private List<String> skipPathPrefixes;
@@ -149,7 +147,7 @@ public class AccessControlConfig {
     }
 
     /**
-     * Gets the access rule logic (any or all).
+     * Gets the legacy logic setting. The standard executor requires all access rules to pass.
      * @return String representation of logic
      */
     public String getAccessRuleLogic() {
@@ -157,7 +155,7 @@ public class AccessControlConfig {
     }
 
     /**
-     * Sets the access rule logic.
+     * Sets the legacy value for custom consumers. The standard executor ignores it.
      * @param accessRuleLogic String representation of logic
      */
     public void setAccessRuleLogic(String accessRuleLogic) {

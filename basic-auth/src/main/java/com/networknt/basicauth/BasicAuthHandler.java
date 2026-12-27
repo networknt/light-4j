@@ -130,14 +130,7 @@ public class BasicAuthHandler implements MiddlewareHandler {
     private boolean handleAnonymousAuth(HttpServerExchange exchange, String requestPath, BasicAuthConfig config) {
         if (config.isAllowAnonymous() && config.getUsers().containsKey(BasicAuthConfig.ANONYMOUS)) {
             List<String> paths = config.getUsers().get(BasicAuthConfig.ANONYMOUS).getPaths();
-            boolean match = false;
-            for (String path : paths) {
-                if (PathPolicy.matchesPathPrefix(requestPath, path)) {
-                    match = true;
-                    break;
-                }
-            }
-            if (!match) {
+            if (!matchesAllowedPath(requestPath, paths)) {
                 logger.error("Request path '{}' is not authorized for user '{}'", requestPath, BasicAuthConfig.ANONYMOUS);
                 // this is to handler the client with pre-emptive authentication with response code 401
                 exchange.getResponseHeaders().put(Headers.WWW_AUTHENTICATE, "Basic realm=\"Default Realm\"");
@@ -227,14 +220,7 @@ public class BasicAuthHandler implements MiddlewareHandler {
             }
             // Here we have passed the authentication. Let's do the authorization with the paths.
             if(logger.isTraceEnabled()) logger.trace("Basic username and password validation is done.");
-            boolean match = false;
-            for (String path : user.getPaths()) {
-                if (PathPolicy.matchesPathPrefix(requestPath, path)) {
-                    match = true;
-                    break;
-                }
-            }
-            if (!match) {
+            if (!matchesAllowedPath(requestPath, user.getPaths())) {
                 if (logger.isErrorEnabled()) {
                     logger.error("Request path '{}' is not authorized for user '{}'",
                             requestPath.replace('\r', ' ').replace('\n', ' '), user.getUsername());
@@ -299,11 +285,7 @@ public class BasicAuthHandler implements MiddlewareHandler {
             return false;
         }
 
-        for (String path : user.getPaths()) {
-            if (PathPolicy.matchesPathPrefix(requestPath, path)) {
-                return true;
-            }
-        }
+        if (matchesAllowedPath(requestPath, user.getPaths())) return true;
         if (logger.isErrorEnabled()) {
             logger.error("Request path '{}' is not authorized for user '{}'",
                     requestPath.replace('\r', ' ').replace('\n', ' '), BasicAuthConfig.BEARER);
@@ -313,6 +295,10 @@ public class BasicAuthHandler implements MiddlewareHandler {
             logger.debug("BasicAuthHandler.handleRequest ends with an error.");
         exchange.endExchange();
         return false;
+    }
+
+    private static boolean matchesAllowedPath(String requestPath, List<String> paths) {
+        return paths != null && paths.stream().anyMatch(path -> PathPolicy.matchesPathPrefix(requestPath, path));
     }
 
     @Override

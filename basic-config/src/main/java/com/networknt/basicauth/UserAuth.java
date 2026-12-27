@@ -22,7 +22,8 @@ public class UserAuth {
 
     @ArrayField(
             configFieldName = "paths",
-            description = "The different paths that will be valid for this UserAuth",
+            description = """
+                    Allowed whole path segments. A trailing slash matches descendants only. Blank entries are ignored. Missing or empty paths grant no access.""",
             items = String.class
     )
     List<String> paths;
