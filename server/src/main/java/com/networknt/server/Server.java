@@ -260,10 +260,18 @@ public class Server {
         return handler;
     }
 
+    static Undertow.Builder createBuilder(ServerConfig config) {
+        Undertow.Builder builder = Undertow.builder();
+        if (config.getReadTimeout() != null) {
+            builder.setSocketOption(Options.READ_TIMEOUT, config.getReadTimeout());
+        }
+        return builder;
+    }
+
     static private boolean bind(HttpHandler handler, int port) {
         ServerConfig serverConfig = ServerConfig.load();
         try {
-            Undertow.Builder builder = Undertow.builder();
+            Undertow.Builder builder = createBuilder(serverConfig);
             if (serverConfig.enableHttps) {
                 int p = port < 0 ? serverConfig.getHttpsPort() : port;
                 sslContext = createSSLContext();

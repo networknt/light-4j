@@ -105,11 +105,27 @@ class ServerOptionRegistryTest {
     }
 
     @Test
+    void socketReadTimeoutIsOptionalAndReportedInMilliseconds() {
+        useFixture("readTimeout: '5000'\n", false);
+        assertEquals(5000, ServerConfig.load().getReadTimeout());
+        assertEquals("5000", reported().get("readTimeout"));
+    }
+
+    @Test
+    void nonPositiveSocketReadTimeoutKeepsTheTransportDefault() {
+        useFixture("readTimeout: -1\n", false);
+        assertNull(ServerConfig.load().getReadTimeout());
+        assertNull(reported().get("readTimeout"));
+        assertEquals(1, invalidWarnings());
+    }
+
+    @Test
     void missingOptionsKeepTheRawKeySetWhileRuntimeGetsDefaults() {
         useFixture("", false);
         ServerConfig server = ServerConfig.load();
         assertEquals(1_000_000L, server.getMaxTransferFileSize());
         assertTrue(server.getIoThreads() > 0);
+        assertNull(server.getReadTimeout());
         assertNull(server.getShutdownTimeout());
         assertEquals(server.getMappedConfig().keySet(), reported().keySet());
         for (ServerOption option : ServerOption.values()) {
