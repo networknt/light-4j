@@ -296,7 +296,28 @@ class UnifiedSecurityReloadTest {
         Mockito.verify(swt, Mockito.never()).handleSwt(Mockito.any(), Mockito.any(), Mockito.any());
     }
 
+    @Test
+    void missingDotSegmentStatusUsesUndefinedErrorFallback() {
+        var jwt = Mockito.mock(AbstractJwtVerifyHandler.class, Mockito.CALLS_REAL_METHODS);
+        var swt = Mockito.mock(AbstractSwtVerifyHandler.class, Mockito.CALLS_REAL_METHODS);
+        String path = "/orders/./item";
+        var catalog = Status.getConfig();
+        Object entry = catalog.remove("ERR10099");
+        try {
+            assertNotNull(entry);
+            assertAll(() -> assertPathRejected(jwt, path, path, "ERR10042"),
+                    () -> assertPathRejected(swt, path, path, "ERR10042"),
+                    () -> assertPathRejected(unified, path, path, "ERR10042"));
+        } finally {
+            if (entry != null) catalog.put("ERR10099", entry);
+        }
+    }
+
     private static void assertPathRejected(HttpHandler handler, String path, String uri) throws Exception {
+        assertPathRejected(handler, path, uri, "ERR10099");
+    }
+
+    private static void assertPathRejected(HttpHandler handler, String path, String uri, String code) throws Exception {
         var exchange = Mockito.spy(new HttpServerExchange(null).setRequestPath(path).setRequestURI(uri));
         var sender = Mockito.mock(Sender.class);
         Mockito.doReturn(sender).when(exchange).getResponseSender();
@@ -305,7 +326,7 @@ class UnifiedSecurityReloadTest {
         handler.handleRequest(exchange);
 
         assertEquals(400, exchange.getStatusCode());
-        Mockito.verify(sender).send(Mockito.contains("ERR10099"));
+        Mockito.verify(sender).send(Mockito.contains(code));
         Mockito.verify(exchange).endExchange();
     }
 

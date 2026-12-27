@@ -84,7 +84,8 @@ public interface LightHttpHandler extends HttpHandler {
         setExchangeStatus(exchange, status);
     }
 
-    private static Status resolveStatus(String code, Object... args) {
+    /** Resolve a status without sending it, using the same fallback as the string-based status writer. */
+    static Status resolveStatus(String code, Object... args) {
         var status = new Status(code, args);
         return status.getStatusCode() == 0 ? new Status(ERROR_NOT_DEFINED, code) : status;
     }
