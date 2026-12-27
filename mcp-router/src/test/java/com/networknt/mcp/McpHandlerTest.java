@@ -90,7 +90,9 @@ public class McpHandlerTest {
     }
 
     @ParameterizedTest
-    @CsvSource({"/tools,/tools/weather@call,true", "/tools/,/tools/weather@call,true",
+    @CsvSource({"/users/@me,/users/@me@call,true", "/users/@me,/users/@me/details@call,true",
+            "/users/@me,/users/@member@call,false", "/users/@me@CALL,/users/@me@call,true",
+            "/tools,/tools/weather@call,true", "/tools/,/tools/weather@call,true",
             "/tools,/tools-admin@call,false", "getWeather@,getWeatherHistory@call,false", "/tools@call,/tools@read,false",
             "/tools,/tools@other@call,false", "/,/tools@call,true"})
     void toolPathsRespectSegmentsAndMethodSuffix(String prefix, String endpoint, boolean expected) {
@@ -757,6 +759,35 @@ public class McpHandlerTest {
 
         @Override
         public void setRules(Map<String, Rule> rules) {
+        }
+    }
+
+    @Test
+    void missingExecutorDeniesCallsUnlessAccessControlIsDisabled() throws Exception {
+        var config = AccessControlConfig.load();
+        boolean enabled = config.isEnabled();
+        SingletonServiceFactory.setBean(RuleExecutor.class.getName(), null);
+        var isolated = Undertow.builder().addHttpListener(0, "localhost").setHandler(new McpHandler()).build();
+        try (var client = HttpClient.newHttpClient()) {
+            isolated.start();
+            int port = ((java.net.InetSocketAddress) isolated.getListenerInfo().get(0).getAddress()).getPort();
+            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/mcp"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("""
+                            {"jsonrpc":"2.0","method":"tools/call","params":{"name":"weather","arguments":{}},"id":3}
+                            """))
+                    .build();
+            config.setEnabled(true);
+            var denied = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(denied.contains("-32001") && denied.contains("Access denied"), denied);
+            config.setEnabled(false);
+            var allowed = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(allowed.contains("temperature"), allowed);
+        } finally {
+            isolated.stop();
+            config.setEnabled(enabled);
+            SingletonServiceFactory.setBean(RuleExecutor.class.getName(), testRuleExecutor);
         }
     }
 }

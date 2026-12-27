@@ -29,4 +29,34 @@ public class AccessControlConfigTest {
         AccessControlConfig config = (AccessControlConfig) Config.getInstance().getJsonObjectConfig(AccessControlConfig.CONFIG_NAME, AccessControlConfig.class);
         Assertions.assertNotNull(config);
     }
+
+    @Test
+    void packagedSettingsPreserveEveryBinding() throws Exception {
+        // Resolve the production resource directly, even if test resources shadow it.
+        var root = java.nio.file.Path.of(AccessControlConfig.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        var expected = java.util.Map.of(
+                "enabled", "${access-control.enabled:true}",
+                "accessRuleLogic", "${access-control.accessRuleLogic:all}",
+                "defaultDeny", "${access-control.defaultDeny:true}",
+                "skipPathPrefixes", "${access-control.skipPathPrefixes:}");
+        for (String file : java.util.List.of("access-control.yaml")) {
+            try (var input = java.nio.file.Files.newInputStream(root.resolve("config").resolve(file))) {
+                java.util.Map<String, Object> yaml = com.networknt.config.yml.YamlUtils.loadMap(com.networknt.config.Config.getInstance().getYaml(), input);
+                Assertions.assertEquals(expected, yaml, file);
+            }
+        }
+    }
+
+    @Test
+    void omittedFlagsDefaultToTrueAndExplicitFalseIsRespected() {
+        Config.getInstance().putInConfigCache("access-defaults", java.util.Map.of());
+        var defaults = AccessControlConfig.load("access-defaults");
+        Assertions.assertTrue(defaults.isEnabled());
+        Assertions.assertTrue(defaults.isDefaultDeny());
+        Assertions.assertEquals("all", defaults.getAccessRuleLogic());
+        Config.getInstance().putInConfigCache("access-explicit", java.util.Map.of("enabled", false, "defaultDeny", false));
+        var explicit = AccessControlConfig.load("access-explicit");
+        Assertions.assertFalse(explicit.isEnabled());
+        Assertions.assertFalse(explicit.isDefaultDeny());
+    }
 }
