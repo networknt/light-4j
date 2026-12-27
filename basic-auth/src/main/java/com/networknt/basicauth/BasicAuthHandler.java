@@ -18,6 +18,7 @@ package com.networknt.basicauth;
 
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.handler.RequestPathValidator;
 import com.networknt.ldap.LdapUtil;
 import com.networknt.utility.StringUtils;
 import io.undertow.Handlers;
@@ -72,6 +73,11 @@ public class BasicAuthHandler implements MiddlewareHandler {
 
     @Override
     public void handleRequest(final HttpServerExchange exchange) throws Exception {
+        if (RequestPathValidator.hasDotSegment(exchange)) {
+            setExchangeStatus(exchange, RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
+            exchange.endExchange();
+            return;
+        }
         if(logger.isDebugEnabled()) logger.debug("BasicAuthHandler.handleRequest starts.");
         String auth = exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION);
         String requestPath = exchange.getRequestPath();

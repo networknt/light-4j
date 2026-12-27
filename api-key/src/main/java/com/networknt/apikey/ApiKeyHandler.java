@@ -2,6 +2,7 @@ package com.networknt.apikey;
 
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.handler.RequestPathValidator;
 import com.networknt.utility.HashUtil;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
@@ -70,6 +71,11 @@ public class ApiKeyHandler implements MiddlewareHandler {
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
+        if (RequestPathValidator.hasDotSegment(exchange)) {
+            setExchangeStatus(exchange, RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
+            exchange.endExchange();
+            return;
+        }
         if(logger.isDebugEnabled()) logger.debug("ApiKeyHandler.handleRequest starts.");
         String requestPath = exchange.getRequestPath();
         if(handleApiKey(exchange, requestPath)) {
