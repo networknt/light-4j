@@ -16,6 +16,8 @@
 - HTTP methods in `rule.endpointRules` now match regardless of case for request and response transformers, response filters and MCP response filter lookups. Keys missing a method are logged and skipped. See [#2945](https://github.com/networknt/light-4j/issues/2945).
   **Before upgrading**, check for duplicate keys differing only in method case and overlapping path prefixes. Previously skipped rules can now run. The first matching prefix wins, so listing `/v1@POST` before `/v1/pets@post` can prevent pet validation from running. List the most specific path first.
 
+- SWT verification now removes the configured client ID and secret headers after checking both tokens. Before upgrading, check whether downstream gateways rely on these headers. See [#2919](https://github.com/networknt/light-4j/issues/2919).
+
 - SWT introspection errors no longer expose bearer tokens, raw server responses or exception messages in logs or client responses. The error codes are unchanged. See [#2918](https://github.com/networknt/light-4j/issues/2918).
 
 - Cached JWT claims and JWKs are used only by the verifier and client configuration that stored them, so a reload of `security.yml` or `client.yml` verifies tokens again and fetches keys again. With multiple OAuth servers, cached claims are reused only for the same service ID list. Keys in the `jwt` and `jwk` caches have a new format. See [#2921](https://github.com/networknt/light-4j/issues/2921) and [#2933](https://github.com/networknt/light-4j/issues/2933).
