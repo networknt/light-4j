@@ -1,27 +1,28 @@
 package com.networknt.client.oauth;
 
 import com.networknt.client.ClientConfig;
+import com.networknt.config.Config;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
-
-/**
- * All test cases here are marked ignored as the proxyHost and proxyPort in the token section
- * is commented out by default. We only run these tests with updated client.yml in the test
- * folder during the development and debugging.
- *
- * @author Steve Hu
- */
+import java.util.Map;
 
 public class ProxyHostTest {
     public static final String CONFIG_NAME = "client-proxy";
-    static ClientConfig config;
+    private static Map<String, Object> previousClient;
 
     @BeforeAll
-    public static void beforeClass() throws IOException {
-        config = ClientConfig.get(CONFIG_NAME);
+    static void installProxySettings() {
+        Config cache = Config.getInstance();
+        previousClient = cache.getJsonMapConfig(ClientConfig.CONFIG_NAME);
+        cache.putInConfigCache(ClientConfig.CONFIG_NAME, cache.getJsonMapConfig(CONFIG_NAME));
+    }
+
+    @AfterAll
+    static void restoreClientSettings() {
+        Config.getInstance().putInConfigCache(ClientConfig.CONFIG_NAME, previousClient);
     }
 
     @Test

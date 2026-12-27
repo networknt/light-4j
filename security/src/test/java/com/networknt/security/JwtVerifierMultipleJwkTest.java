@@ -55,6 +55,7 @@ public class JwtVerifierMultipleJwkTest extends JwtVerifierJwkBase {
     public static void beforeClass() throws IOException {
         securityConfig = SecurityConfig.load(JwtVerifier.SECURITY_CONFIG);
         config = ClientConfig.get();
+        Assertions.assertTrue(config.isMultipleAuthServers());
         // Create xnio worker
         final Xnio xnio = Xnio.getInstance();
         final XnioWorker xnioWorker = xnio.createWorker(null, Http2Client.DEFAULT_OPTIONS);

@@ -1,8 +1,6 @@
 package com.networknt.client;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.BeforeEach;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
@@ -16,22 +14,6 @@ import java.util.Map;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TlsPasswordLifecycleTest {
-    private String previousConfigName;
-
-    @BeforeEach
-    void selectDefaultClientConfiguration() throws Exception {
-        // Other client tests select named configurations through this shared static field.
-        Field configNameField = ClientConfig.class.getDeclaredField("configName");
-        configNameField.setAccessible(true);
-        previousConfigName = (String) configNameField.get(null);
-        ClientConfig.get(ClientConfig.CONFIG_NAME);
-    }
-
-    @AfterEach
-    void restoreClientConfigurationSelection() {
-        ClientConfig.get(previousConfigName);
-    }
-
     @Test
     void clientContextLoadsWithoutClearingBorrowedConfigurationPasswords() throws Exception {
         TlsConfig config = ClientConfig.get().getTls();
