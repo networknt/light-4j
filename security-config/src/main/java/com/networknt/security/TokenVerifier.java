@@ -13,6 +13,29 @@ import java.util.regex.Pattern;
 
 public class TokenVerifier {
     private static final Logger logger = LoggerFactory.getLogger(TokenVerifier.class);
+
+    protected static String serviceForPath(ClientConfig client, String requestPath) {
+        Map<String, String> paths = client.getPathPrefixServices();
+        if (paths == null || paths.isEmpty()) {
+            throw new ConfigException("pathPrefixServices property is missing or has an empty value in client.yml");
+        }
+        String serviceId = null;
+        int longest = -1;
+        for (Map.Entry<String, String> entry : paths.entrySet()) {
+            String prefix = entry.getKey();
+            int length = prefix.length();
+            if (length > longest && requestPath.startsWith(prefix)
+                    && (length == requestPath.length() || prefix.endsWith("/") || requestPath.charAt(length) == '/')) {
+                longest = length;
+                serviceId = entry.getValue();
+            }
+        }
+        if (serviceId == null) {
+            throw new ConfigException("serviceId cannot be identified in client.yml with the requestPath = " + requestPath);
+        }
+        return serviceId;
+    }
+
     protected AuthServerConfig getJwkConfig(ClientConfig clientConfig, String serviceId) {
         if (logger.isTraceEnabled()) logger.trace("serviceId = {}", serviceId);
         // get the serviceIdAuthServers for key definition

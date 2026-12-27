@@ -73,7 +73,7 @@ class SwtCredentialIsolationTest {
         var endpoint = Map.of("server_url", "http://127.0.0.1:" + server.getAddress().getPort(),
                 "uri", "/introspect", "client_id", "configured", "client_secret", "default-secret");
         var settings = new HashMap<>(original);
-        settings.put("pathPrefixServices", Map.of("/orders", "orders-auth", "/missing", "missing-auth"));
+        settings.put("pathPrefixServices", new java.util.LinkedHashMap<>(Map.of("/orders", "orders-auth", "/missing", "missing-auth")));
         settings.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
         var keys = new HashMap<String, Object>(endpoint);
         if (multiple) {
@@ -171,6 +171,21 @@ class SwtCredentialIsolationTest {
             logger.setLevel(originalLevel);
             events.stop();
         }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void matchesLongestWholePathPrefix(boolean specificFirst) throws Exception {
+        configureClient(true);
+        var paths = ClientConfig.get().getPathPrefixServices();
+        paths.clear();
+        if (specificFirst) paths.put("/orders/admin", "orders-auth");
+        paths.put("/orders", "missing");
+        if (!specificFirst) paths.put("/orders/admin", "orders-auth");
+        assertTrue(verifier.verifySwt("valid", "/orders/admin/1", null, null, null).isSuccess());
+        var error = assertThrows(ConfigException.class,
+                () -> verifier.verifySwt("other", "/orders-admin", null, null, null));
+        assertTrue(error.getMessage().contains("serviceId cannot be identified"));
     }
 
     @Test

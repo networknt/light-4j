@@ -89,8 +89,8 @@ class JwkRefreshTest {
                 "serviceIdAuthServers", Map.of("first", first, "other", other)) : first;
         var client = new HashMap<>(originalClient);
         client.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
-        client.put("pathPrefixServices", Map.of("/first", "first", "/other", "other", "/bad", "typo",
-                "/api/a", "first", "/api/b", "other"));
+        client.put("pathPrefixServices", new java.util.LinkedHashMap<>(Map.of("/first", "first", "/other", "other", "/bad", "typo",
+                "/api/a", "first", "/api/b", "other")));
         client.put("oauth", Map.of("multipleAuthServers", multiple, "token", Map.of("key", keys)));
         replace(ClientConfig.CONFIG_NAME, client);
     }
@@ -133,6 +133,23 @@ class JwkRefreshTest {
 
     private static void reject(JwtVerifier verifier, String token) {
         assertThrows(VerificationException.class, () -> verifier.verifyJwt(token, false, true));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void matchesLongestWholePathPrefix(boolean specificFirst) throws Exception {
+        var verifier = verifier(true);
+        publish("current");
+        String current = token("current");
+        var paths = ClientConfig.get().getPathPrefixServices();
+        paths.clear();
+        if (specificFirst) paths.put("/orders/admin", "first");
+        paths.put("/orders", "missing");
+        if (!specificFirst) paths.put("/orders/admin", "first");
+        assertEquals("fixture", verifier.verifyJwt(current, false, true, null, "/orders/admin/1", null).getSubject());
+        var error = assertThrows(ConfigException.class,
+                () -> verifier.verifyJwt(current, false, true, null, "/orders-admin", null));
+        assertTrue(error.getMessage().contains("serviceId cannot be identified"));
     }
 
     @Test
