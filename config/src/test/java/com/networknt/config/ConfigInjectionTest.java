@@ -4,12 +4,15 @@ import com.networknt.decrypt.Decryptor;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.Isolated;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@Isolated
 public class ConfigInjectionTest {
 
     private static final String value = "${valueKey}";
@@ -43,6 +46,18 @@ public class ConfigInjectionTest {
 
         Assertions.assertNotNull(newConfigValue);
         Assertions.assertEquals(configValue, newConfigValue);
+    }
+
+    @Test
+    void convertsEnvironmentKeysUnderTurkishLocale() {
+        Locale original = Locale.getDefault();
+        try {
+            Locale.setDefault(Locale.forLanguageTag("tr-TR"));
+            assertEquals("TOKEN_EXCHANGE_CLIENTMAPPINGS",
+                    ConfigInjection.convertEnvVars("token-exchange.clientMappings"));
+        } finally {
+            Locale.setDefault(original);
+        }
     }
 
     @Test
