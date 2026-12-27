@@ -77,7 +77,7 @@ public class AccessControlConfig {
             defaultValue = "true",
             description = """
                     Deny resolved endpoints without access rules by default. Set false to allow those endpoints.
-                    REST access control denies unresolved endpoints regardless of this setting."""
+                    REST and hybrid access control deny unresolved endpoints regardless of this setting."""
     )
     boolean defaultDeny = true;
 
