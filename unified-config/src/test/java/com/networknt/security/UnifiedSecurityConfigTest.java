@@ -239,7 +239,7 @@ public class UnifiedSecurityConfigTest {
                             UnifiedSecurityConfig.HMAC_PROFILE, 123))));
             ConfigException exception = Assertions.assertThrows(ConfigException.class,
                     () -> UnifiedSecurityConfig.load(nonStringProfileName));
-            Assertions.assertEquals("hmacProfile must be a string value.", exception.getMessage());
+            Assertions.assertEquals("pathPrefixAuths[0].hmacProfile must be a string value.", exception.getMessage());
         } finally {
             Config.getInstance().clearConfigCache(anonymousName);
             Config.getInstance().clearConfigCache(shadowedName);

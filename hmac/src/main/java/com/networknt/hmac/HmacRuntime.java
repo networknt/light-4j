@@ -105,7 +105,7 @@ public final class HmacRuntime {
             String profileName = rule.getHmacProfile();
             if (profileName == null)
                 continue;
-            String path = "unified-security.pathPrefixAuths[" + index + ']';
+            String path = "unified-security.pathPrefixAuths[" + rule.sourceIndexOr(index) + ']';
             if (profileName.isBlank())
                 throw new ConfigException(path + ".hmacProfile must not be blank.");
             if (!profiles.containsKey(profileName))
