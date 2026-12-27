@@ -736,16 +736,17 @@ public class McpHandler implements MiddlewareHandler {
             if(logger.isTraceEnabled()) logger.trace("Access control is disabled, skipping for endpoint {}", endpoint);
             return true;
         }
-        if (ruleExecutor == null) {
-            logger.error("MCP access control is enabled but RuleExecutor is unavailable");
-            response.put(ERROR, Map.of(CODE, -32001, MESSAGE, "Access denied: rule executor unavailable"));
-            return false;
-        }
 
         if (accessControlConfig.getSkipPathPrefixes() != null &&
                 accessControlConfig.getSkipPathPrefixes().stream().anyMatch(prefix -> matchesToolPrefix(endpoint, prefix))) {
             if(logger.isTraceEnabled()) logger.trace("Skipping access control for tool {} based on skipPathPrefixes", endpoint);
             return true;
+        }
+
+        if (ruleExecutor == null) {
+            logger.error("MCP access control is enabled but RuleExecutor is unavailable");
+            response.put(ERROR, Map.of(CODE, -32001, MESSAGE, "Access denied: rule executor unavailable"));
+            return false;
         }
 
         // Build the rule engine payload

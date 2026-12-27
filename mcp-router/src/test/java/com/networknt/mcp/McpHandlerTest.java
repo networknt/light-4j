@@ -753,9 +753,10 @@ public class McpHandlerTest {
     }
 
     @Test
-    void missingExecutorDeniesCallsUnlessAccessControlIsDisabled() throws Exception {
+    void missingExecutorDeniesOnlyCallsThatRequireRules() throws Exception {
         var config = AccessControlConfig.load();
         boolean enabled = config.isEnabled();
+        var saved = config.getSkipPathPrefixes();
         SingletonServiceFactory.setBean(RuleExecutor.class.getName(), null);
         var isolated = Undertow.builder().addHttpListener(0, "localhost").setHandler(new McpHandler()).build();
         try (var client = HttpClient.newHttpClient()) {
@@ -769,13 +770,19 @@ public class McpHandlerTest {
                             """))
                     .build();
             config.setEnabled(true);
+            config.setSkipPathPrefixes(List.of("getWea"));
             var denied = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
             Assertions.assertTrue(denied.contains("-32001") && denied.contains("Access denied"), denied);
+            config.setSkipPathPrefixes(List.of("getWeather@CALL"));
+            var skipped = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(skipped.contains("temperature"), skipped);
+            config.setSkipPathPrefixes(List.of());
             config.setEnabled(false);
             var allowed = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
             Assertions.assertTrue(allowed.contains("temperature"), allowed);
         } finally {
             isolated.stop();
+            config.setSkipPathPrefixes(saved);
             config.setEnabled(enabled);
             SingletonServiceFactory.setBean(RuleExecutor.class.getName(), testRuleExecutor);
         }

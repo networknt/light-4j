@@ -15,7 +15,7 @@
     },
     "defaultDeny" : {
       "type" : "boolean",
-      "description" : "Deny resolved endpoints without access rules by default. Set false to allow those endpoints.\nREST access control denies unresolved endpoints regardless of this setting.",
+      "description" : "Deny resolved endpoints without access rules by default. Set false to allow those endpoints.\nREST and hybrid access control deny unresolved endpoints regardless of this setting.",
       "default" : true
     },
     "skipPathPrefixes" : {

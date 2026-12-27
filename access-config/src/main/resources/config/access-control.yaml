@@ -6,7 +6,7 @@ enabled: ${access-control.enabled:true}
 # This legacy setting is ignored by the standard executor, even when set to any.
 accessRuleLogic: ${access-control.accessRuleLogic:all}
 # Deny resolved endpoints without access rules by default. Set false to allow those endpoints.
-# REST access control denies unresolved endpoints regardless of this setting.
+# REST and hybrid access control deny unresolved endpoints regardless of this setting.
 defaultDeny: ${access-control.defaultDeny:true}
 # Skip whole path segments. /health covers /health and /health/live but excludes /health-admin.
 # A trailing slash matches descendants only. Blank entries are ignored. Use / for all absolute paths.
