@@ -4,7 +4,7 @@
 enabled: ${unified-security.enabled:true}
 # Anonymous prefixes bypass authentication and match whole path segments. /health covers /health/live
 # but does not cover /healthcare. Empty entries are ignored. A trailing slash matches descendants.
-# pathPrefixAuths still uses plain prefix matching. Use a JSON array, comma-separated string or YAML list.
+# pathPrefixAuths also matches whole segments in configuration order. Use a JSON array, comma-separated string or YAML list.
 anonymousPrefixes: ${unified-security.anonymousPrefixes:}
 # String format with comma separator
 # /v1/pets,/v1/cats,/v1/dogs
