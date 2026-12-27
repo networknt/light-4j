@@ -91,6 +91,27 @@ public class AnonymousBearerTest {
     }
 
     @Test
+    void missingAnonymousAndBearerPathsGrantNoAccess() throws Exception {
+        var config = com.networknt.config.Config.getInstance();
+        String name = "basic-auth-anonymous";
+        var saved = config.getJsonMapConfig(name);
+        try (var client = java.net.http.HttpClient.newHttpClient()) {
+            var modified = new java.util.HashMap<String, Object>(saved);
+            modified.put("users", java.util.List.of(java.util.Map.of("username", "anonymous"), java.util.Map.of("username", "bearer")));
+            config.putInConfigCache(name, modified);
+            for (boolean bearer : new boolean[]{false, true}) {
+                var request = java.net.http.HttpRequest.newBuilder(URI.create("http://localhost:17352/v2/pet"))
+                        .timeout(java.time.Duration.ofSeconds(5));
+                if (bearer) request.header("Authorization", "Bearer token");
+                var response = client.send(request.build(), java.net.http.HttpResponse.BodyHandlers.discarding());
+                Assertions.assertEquals(401, response.statusCode(), "bearer=" + bearer);
+            }
+        } finally {
+            config.putInConfigCache(name, saved);
+        }
+    }
+
+    @Test
     void anonymousAndBearerPathsRejectSiblingNames() throws Exception {
         try (var client = java.net.http.HttpClient.newHttpClient()) {
             for (boolean bearer : new boolean[]{false, true}) {

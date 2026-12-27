@@ -701,11 +701,14 @@ public class McpHandler implements MiddlewareHandler {
 
     static boolean matchesToolPrefix(String endpoint, String prefix) {
         if (endpoint == null || prefix == null || prefix.isBlank()) return false;
-        if (prefix.equals(endpoint)) return true;
         int separator = endpoint.lastIndexOf('@');
-        String path = separator > 0 && separator < endpoint.length() - 1
-                ? endpoint.substring(0, separator) : endpoint;
-        return PathPolicy.matchesPathPrefix(path, prefix);
+        boolean hasMethod = separator > 0 && separator < endpoint.length() - 1;
+        String path = hasMethod ? endpoint.substring(0, separator) : endpoint;
+        int delimiter = prefix.lastIndexOf('@');
+        if (delimiter < 0) return PathPolicy.matchesPathPrefix(path, prefix);
+        if (!hasMethod || !path.equals(prefix.substring(0, delimiter))) return false;
+        String method = prefix.substring(delimiter + 1);
+        return method.isEmpty() || method.equalsIgnoreCase(endpoint.substring(separator + 1));
     }
 
     /**
@@ -725,9 +728,9 @@ public class McpHandler implements MiddlewareHandler {
         try {
             accessControlConfig = AccessControlConfig.load();
         } catch (Exception e) {
-            // access-control.yml not present or not parseable — skip access control
-            if(logger.isTraceEnabled()) logger.trace("AccessControlConfig not available, skipping access control for endpoint {}", endpoint);
-            return true;
+            logger.error("Cannot load access control configuration, denying tool call ({})", e.getClass().getSimpleName());
+            response.put(ERROR, Map.of(CODE, -32001, MESSAGE, "Access denied: access control configuration unavailable"));
+            return false;
         }
         if (!accessControlConfig.isEnabled()) {
             if(logger.isTraceEnabled()) logger.trace("Access control is disabled, skipping for endpoint {}", endpoint);

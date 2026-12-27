@@ -91,6 +91,23 @@ public class BasicAuthHandlerTest {
     }
 
     @Test
+    void missingPathsGrantNoAccess() throws Exception {
+        var config = BasicAuthConfig.load();
+        var user = config.getUsers().get("user2");
+        var original = user.getPaths();
+        var connection = (HttpURLConnection) URI.create("http://localhost:17352/v2/pet").toURL().openConnection();
+        try {
+            user.setPaths(null);
+            connection.setReadTimeout(5000);
+            connection.setRequestProperty("Authorization", "Basic " + encodeCredentials("user2", "password"));
+            Assertions.assertEquals(401, connection.getResponseCode());
+        } finally {
+            user.setPaths(original);
+            connection.disconnect();
+        }
+    }
+
+    @Test
     public void userPathsRequireWholeSegments() throws Exception {
         var connection = (HttpURLConnection) java.net.URI.create("http://localhost:17352/v2/petstore").toURL().openConnection();
         try {

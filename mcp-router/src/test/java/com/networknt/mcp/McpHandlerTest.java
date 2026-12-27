@@ -91,14 +91,36 @@ public class McpHandlerTest {
 
     @ParameterizedTest
     @CsvSource({"/tools,/tools/weather@call,true", "/tools/,/tools/weather@call,true",
-            "/tools,/tools-admin@call,false", "/tools@call,/tools@read,false",
+            "/tools,/tools-admin@call,false", "getWeather@,getWeatherHistory@call,false", "/tools@call,/tools@read,false",
             "/tools,/tools@other@call,false", "/,/tools@call,true"})
     void toolPathsRespectSegmentsAndMethodSuffix(String prefix, String endpoint, boolean expected) {
         Assertions.assertEquals(expected, McpHandler.matchesToolPrefix(endpoint, prefix));
     }
 
+    @Test
+    void malformedAccessControlDeniesToolCall() throws Exception {
+        var config = com.networknt.config.Config.getInstance();
+        var saved = config.getJsonMapConfig(AccessControlConfig.CONFIG_NAME);
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            config.putInConfigCache(AccessControlConfig.CONFIG_NAME, Map.of("enabled", true, "skipPathPrefixes", "["));
+            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/mcp"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("""
+                            {"jsonrpc":"2.0","method":"tools/call","params":{"name":"weather","arguments":{}},"id":3}
+                            """))
+                    .build();
+            String body = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(body.contains("Access denied"), body);
+            Assertions.assertFalse(body.contains("temperature"), body);
+        } finally {
+            config.putInConfigCache(AccessControlConfig.CONFIG_NAME, saved);
+            AccessControlConfig.load();
+        }
+    }
+
     @ParameterizedTest
-    @CsvSource({"getWea,false", "getWeather,true", "getWeather@call,true", "getWeather@ca,false", "'',false"})
+    @CsvSource({"getWea,false", "getWeather,true", "getWeather@call,true", "getWeather@,true", "getWeather@CALL,true", "getweather@call,false", "getWeather@ca,false", "'',false"})
     void toolSkipRequiresWholeEndpoint(String prefix, boolean skip) throws Exception {
         AccessControlConfig config = AccessControlConfig.load();
         var original = config.getSkipPathPrefixes();
