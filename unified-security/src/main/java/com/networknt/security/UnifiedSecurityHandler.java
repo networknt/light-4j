@@ -91,8 +91,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
                 exchange.getRequestHeaders().remove(header);
             }
         }
-        // The proxy forwards the original URI, so a backend could resolve a dot segment to a path with a different policy.
-        if (hasDotSegment(path) || hasDotSegment(exchange.getRequestURI())) {
+        if (hasAmbiguousPath(exchange)) {
             logger.error("Rejected a request path with a dot segment");
             return new Status(AMBIGUOUS_REQUEST_PATH);
         }
@@ -107,6 +106,11 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
             }
         }
         return new Status(MISSING_PATH_PREFIX_AUTH, path);
+    }
+
+    static boolean hasAmbiguousPath(HttpServerExchange exchange) {
+        // A proxy may forward the original URI while authentication uses the decoded path.
+        return hasDotSegment(exchange.getRequestPath()) || hasDotSegment(exchange.getRequestURI());
     }
 
     /** Detect "." and ".." segments, including encoded forms and segments with path parameters such as "..;a=b". */
