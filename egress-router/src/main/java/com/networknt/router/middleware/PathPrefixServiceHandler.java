@@ -91,15 +91,16 @@ public class PathPrefixServiceHandler implements MiddlewareHandler {
             exchange.getRequestHeaders().put(HttpStringConstants.SERVICE_ID, serviceEntry[1]);
         }
 
+        String httpMethod = AuditAttachmentUtil.endpointMethod(exchange);
         if (serviceEntry != null) {
             if (logger.isTraceEnabled())
-                logger.trace("serviceEntry found and endpoint is set to = '{}@{}'", serviceEntry[0], exchange.getRequestMethod().toString().toLowerCase());
-            AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, serviceEntry[0] + "@" + exchange.getRequestMethod().toString().toLowerCase());
+                logger.trace("serviceEntry found and endpoint is set to = '{}@{}'", serviceEntry[0], httpMethod);
+            AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, serviceEntry[0] + "@" + httpMethod);
         } else {
             if (logger.isTraceEnabled())
-                logger.trace("serviceEntry is null and endpoint is set to = '{}@{}'", Constants.UNKNOWN, exchange.getRequestMethod().toString().toLowerCase());
+                logger.trace("serviceEntry is null and endpoint is set to = '{}@{}'", Constants.UNKNOWN, httpMethod);
             // at this moment, we don't have a way to reliably determine the endpoint.
-            AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, Constants.UNKNOWN + "@" + exchange.getRequestMethod().toString().toLowerCase());
+            AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, Constants.UNKNOWN + "@" + httpMethod);
         }
     }
 

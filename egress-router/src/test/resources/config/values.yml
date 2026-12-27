@@ -129,6 +129,7 @@ pathPrefixService.mapping: {"/v1/address": "party.address-1.0.0", "/v2/address":
 # pathService.mapping: /v1/address/{id}@get=party.address-1.0.0&/v2/address@get=party.address-2.0.0&/v1/contact@post=party.contact-1.0.0
 
 # serviceDict.yml
+serviceDict.mapping: {"/v1/address@options": "party.address-1.0.0"}
 # serviceDict.mapping: /v1/address@get=party.address-1.0.0&/v2/address@get=party.address-2.0.0&/v1/contact@post=party.contact-1.0.0
 
 # oauthServer.yml
