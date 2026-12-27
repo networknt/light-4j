@@ -6,7 +6,7 @@ enabled: ${apikey.enabled:true}
 # The default value is false. If you want to enable it, you need to use the following repo
 # https://github.com/networknt/light-hash command line tool to hash the clear text key.
 hashEnabled: ${apikey.hashEnabled:false}
-# Each entry requires a nonblank pathPrefix, a headerName and an apiKey.
+# Each entry requires a pathPrefix starting with /, a headerName and an apiKey.
 # A key grants access to whole path segments. /orders covers /orders and /orders/1 but excludes /orders-admin.
 # A trailing slash matches descendants only. Use / for all absolute paths.
 # Standalone mode denies partial matches unless another matching entry grants access.
