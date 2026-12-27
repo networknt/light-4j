@@ -62,7 +62,7 @@ public class ApiKeyConfig {
             externalizedKeyName = PATH_PREFIX_AUTHS,
             items = ApiKey.class,
             description = """
-                    Each entry requires a nonblank pathPrefix, a headerName and an apiKey.
+                    Each entry requires a pathPrefix starting with /, a headerName and an apiKey.
                     A key grants access to whole path segments. /orders covers /orders and /orders/1 but excludes /orders-admin.
                     A trailing slash matches descendants only. Use / for all absolute paths.
                     Standalone mode denies partial matches unless another matching entry grants access.
@@ -191,9 +191,9 @@ public class ApiKeyConfig {
         List<ApiKey> pathPrefixAuths = new ArrayList<>();
         for (int index = 0; index < values.size(); index++) {
             Map<String, Object> value = values.get(index);
-            if (value == null || !(value.get(PATH_PREFIX) instanceof String prefix) || prefix.isBlank()) {
+            if (value == null || !(value.get(PATH_PREFIX) instanceof String prefix) || !prefix.startsWith("/")) {
                 throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "]." + PATH_PREFIX
-                        + " must be a nonblank string. Use / for all absolute paths.");
+                        + " must be a string starting with /. Use / for all absolute paths.");
             }
             ApiKey apiKey = new ApiKey();
             apiKey.setPathPrefix(prefix);

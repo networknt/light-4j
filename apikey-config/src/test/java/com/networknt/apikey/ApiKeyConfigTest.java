@@ -60,7 +60,7 @@ public class ApiKeyConfigTest {
         var valid = java.util.Map.of("pathPrefix", "/", "headerName", "X-Key", "apiKey", "fixture");
         for (var invalid : List.of(java.util.Map.of(), java.util.Map.of("prefix", "/private"),
                 java.util.Map.of("pathPrefix", ""), java.util.Map.of("pathPrefix", "  "),
-                java.util.Map.of("pathPrefix", 42))) {
+                java.util.Map.of("pathPrefix", 42), java.util.Map.of("pathPrefix", "orders"))) {
             var entries = List.of(valid, invalid);
             for (Object input : List.of(entries, configs.getMapper().writeValueAsString(entries))) {
                 configs.putInConfigCache("invalid-api-key", java.util.Map.of("pathPrefixAuths", input));
