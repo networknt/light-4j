@@ -43,7 +43,7 @@ public class ServiceDictHandler implements MiddlewareHandler {
     protected void serviceDict(HttpServerExchange exchange) throws Exception {
         ServiceDictConfig config = ServiceDictConfig.load();
         String requestPath = exchange.getRequestURI();
-        String httpMethod = exchange.getRequestMethod().toString().toLowerCase();
+        String httpMethod = AuditAttachmentUtil.endpointMethod(exchange);
         String[] serviceEntry = HandlerUtils.findServiceEntry(HandlerUtils.toInternalKey(httpMethod, requestPath), config.getMapping());
 
         HeaderValues serviceIdHeader = exchange.getRequestHeaders().get(HttpStringConstants.SERVICE_ID);
@@ -59,9 +59,9 @@ public class ServiceDictHandler implements MiddlewareHandler {
             AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, serviceEntry[0]);
         } else {
             if (logger.isTraceEnabled())
-                logger.trace("serviceEntry is null and endpoint is set to = '{}@{}'", Constants.UNKNOWN, exchange.getRequestMethod().toString().toLowerCase());
+                logger.trace("serviceEntry is null and endpoint is set to = '{}@{}'", Constants.UNKNOWN, httpMethod);
             // at this moment, we don't have a way to reliably determine the endpoint.
-            AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, Constants.UNKNOWN + "@" + exchange.getRequestMethod().toString().toLowerCase());
+            AuditAttachmentUtil.populateAuditAttachmentField(exchange, Constants.ENDPOINT_STRING, Constants.UNKNOWN + "@" + httpMethod);
         }
     }
 

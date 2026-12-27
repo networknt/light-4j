@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.HashMap;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -17,6 +18,11 @@ public class AuditAttachmentUtil {
     }
 
     private static final Logger logger = LoggerFactory.getLogger(AuditAttachmentUtil.class);
+
+    /** Returns the lowercase HTTP method used in endpoint names and service lookups. */
+    public static String endpointMethod(HttpServerExchange exchange) {
+        return exchange.getRequestMethod().toString().toLowerCase(Locale.ROOT);
+    }
 
     /**
      * Populates a field in the audit attachment within the HttpServerExchange.
