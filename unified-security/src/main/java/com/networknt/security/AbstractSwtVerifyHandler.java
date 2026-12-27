@@ -92,6 +92,8 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
         }
         // only UnifiedSecurityHandler will have the jwkServiceIds as the third parameter.
         Status status = handleSwt(exchange, reqPath, null);
+        // The status is set before the rejection is sent, even if the response never starts.
+        if (exchange.isResponseStarted() || exchange.isComplete() || exchange.getStatusCode() >= 400) return;
         if(status != null) {
             setExchangeStatus(exchange, status);
             exchange.endExchange();
