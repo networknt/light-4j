@@ -94,6 +94,7 @@ class TokenExchangeConfigTest {
 
     @Test
     void rejectsUnknownAuthType() {
-        assertThrows(IllegalArgumentException.class, () -> load(Map.of("defaultAuthType", "unknown")));
+        Map<String, Object> values = Map.of("defaultAuthType", "unknown");
+        assertThrows(IllegalArgumentException.class, () -> load(values));
     }
 }

@@ -56,8 +56,8 @@ public class CentralizedManagement {
                 Object resolved = value;
                 if (value instanceof Map || value instanceof List) {
                     merge(decrypt, value);
-                } else if (value instanceof String) {
-                    resolved = ConfigInjection.getInjectValue((String) value, decrypt);
+                } else if (value instanceof String stringValue) {
+                    resolved = ConfigInjection.getInjectValue(stringValue, decrypt);
                 }
 
                 Object injectedFieldName = ConfigInjection.getInjectValue(fieldName, decrypt);
