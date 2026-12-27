@@ -61,8 +61,8 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         if (logger.isDebugEnabled())
             logger.debug("UnifiedSecurityHandler.handleRequest starts.");
         Status status = verifyUnifiedSecurity(exchange);
-        // Basic and API key handlers may already have sent their own rejection.
-        if (exchange.isResponseStarted() || exchange.isComplete()) return;
+        // The status is set before the rejection is sent, even if the response never starts.
+        if (exchange.isResponseStarted() || exchange.isComplete() || exchange.getStatusCode() >= 400) return;
         if (status != null) {
             if (logger.isDebugEnabled())
                 logger.debug("UnifiedSecurityHandler.handleRequest ends with an error.");

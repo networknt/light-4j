@@ -92,6 +92,8 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
         }
         // only UnifiedSecurityHandler will have the jwkServiceIds as the third parameter.
         Status status = handleSwt(exchange, reqPath, null);
+        // The status is set before the rejection is sent, even if the response never starts.
+        if (exchange.isResponseStarted() || exchange.isComplete() || exchange.getStatusCode() >= 400) return;
         if(status != null) {
             setExchangeStatus(exchange, status);
             exchange.endExchange();
@@ -121,8 +123,11 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
             authorization = this.getScopeToken(authorization, headerMap);
             String swt = SwtVerifier.getTokenFromAuthorization(authorization);
             if (swt != null) {
-                String swtClientId = headerMap.getFirst(config.getSwtClientIdHeader());
-                String swtClientSecret = headerMap.getFirst(config.getSwtClientSecretHeader());
+                SecurityConfig settings = config;
+                String idHeader = settings.getSwtClientIdHeader();
+                String secretHeader = settings.getSwtClientSecretHeader();
+                String swtClientId = headerMap.getFirst(idHeader);
+                String swtClientSecret = headerMap.getFirst(secretHeader);
                 Result<TokenInfo> tokenInfoResult = verifier.verifySwt(swt, reqPath, jwkServiceIds, swtClientId, swtClientSecret);
                 if(tokenInfoResult.isFailure()) {
                     // return error status to the user.
@@ -161,9 +166,13 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                     List<String> secondaryScopes = new ArrayList<>();
                     Status status = this.hasValidSecondaryScopes(exchange, scopeSwt, secondaryScopes, reqPath, jwkServiceIds, auditInfo);
                     if(status != null) return status;
+                    headerMap.remove(idHeader);
+                    headerMap.remove(secretHeader);
                     status = this.hasValidScope(exchange, scopeHeader, secondaryScopes, tokenInfo, getSpecScopes(exchange, auditInfo));
                     if(status != null) return status;
                 }
+                headerMap.remove(idHeader);
+                headerMap.remove(secretHeader);
                 Map<String, String> mappings = config.getPassThroughClaims();
                 if (mappings != null) {
                     // Clear client values before writing any claims that share a destination header.

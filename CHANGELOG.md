@@ -6,13 +6,19 @@
 
 - JWT and SWT now select the longest matching path prefix on a segment boundary. Before upgrading, check overlapping `pathPrefixServices` entries and partial matches such as `/orders` for `/orders-admin`. See [#2926](https://github.com/networknt/light-4j/issues/2926).
 
+- Standalone JWT, SWT and unified security handlers stop the chain when verification has started a response, completed the exchange or set an HTTP error status. Rejected requests no longer proceed when the error response cannot be sent.
+
 - Service dictionary lookups and proxy, router and sidecar endpoint names now use locale-independent HTTP methods. Router method rewrites accept `OPTIONS` as a source or target, including lowercase `options` under a Turkish locale. See [#2896](https://github.com/networknt/light-4j/issues/2896).
 
 - Access-control rules (`req-acc`) in `rule.endpointRules` now match methods regardless of case, including MCP tool endpoints. Paths must still match in full, including case. An exact key wins, followed by the first configured key differing only in method case. See [#2948](https://github.com/networknt/light-4j/issues/2948).
   **Before upgrading**, review previously skipped rules and duplicate method spellings. With `defaultDeny: false`, a matching rule can now deny a previously allowed request. With `defaultDeny: true`, a matching rule can now allow a previously denied request.
 
+- Loading a named configuration with `ClientConfig.get("name")` no longer changes the default returned by `ClientConfig.get()`. Keep the returned instance or move settings such as OAuth servers, TLS and timeouts to `client.yml`. See [#2939](https://github.com/networknt/light-4j/issues/2939).
+
 - HTTP methods in `rule.endpointRules` now match regardless of case for request and response transformers, response filters and MCP response filter lookups. Keys missing a method are logged and skipped. See [#2945](https://github.com/networknt/light-4j/issues/2945).
   **Before upgrading**, check for duplicate keys differing only in method case and overlapping path prefixes. Previously skipped rules can now run. The first matching prefix wins, so listing `/v1@POST` before `/v1/pets@post` can prevent pet validation from running. List the most specific path first.
+
+- SWT verification now removes the configured client ID and secret headers after checking both tokens. Before upgrading, check whether downstream gateways rely on these headers. See [#2919](https://github.com/networknt/light-4j/issues/2919).
 
 - SWT introspection errors no longer expose bearer tokens, raw server responses or exception messages in logs or client responses. The error codes are unchanged. See [#2918](https://github.com/networknt/light-4j/issues/2918).
 

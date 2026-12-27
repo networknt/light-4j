@@ -7,6 +7,7 @@ import org.jose4j.jwk.JsonWebKey;
 import org.jose4j.jwk.RsaJwkGenerator;
 import com.networknt.handler.Handler;
 import com.networknt.status.Status;
+import io.undertow.io.Sender;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
 import io.undertow.util.Headers;
@@ -17,6 +18,8 @@ import org.junit.jupiter.api.parallel.Isolated;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.mockito.Mockito;
+import org.mockito.stubbing.Answer;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -263,6 +266,77 @@ class UnifiedSecurityReloadTest {
         standalone.next = exchange -> calls.incrementAndGet();
         standalone.handleRequest(new HttpServerExchange(null).setRequestPath("/health"));
         assertEquals(1, calls.get());
+    }
+
+    @ParameterizedTest
+    @CsvSource({"false,false,1", "true,false,0", "false,true,0", "true,true,0"})
+    void standaloneHandlersAdvanceOnlyWhileResponseIsOpen(boolean started, boolean complete, int expectedCalls)
+            throws Exception {
+        var jwt = Mockito.mock(AbstractJwtVerifyHandler.class, Mockito.CALLS_REAL_METHODS);
+        var swt = Mockito.mock(AbstractSwtVerifyHandler.class, Mockito.CALLS_REAL_METHODS);
+        var jwtRequest = Mockito.spy(new HttpServerExchange(null).setRequestPath("/jwt"));
+        var swtRequest = Mockito.spy(new HttpServerExchange(null).setRequestPath("/swt"));
+        var jwtCalls = new AtomicInteger();
+        var swtCalls = new AtomicInteger();
+        jwt.setNext(exchange -> jwtCalls.incrementAndGet());
+        swt.setNext(exchange -> swtCalls.incrementAndGet());
+
+        // A scope lookup can send its own response and still return no error status.
+        Answer<Status> verification = invocation -> {
+            HttpServerExchange exchange = invocation.getArgument(0);
+            Mockito.doReturn(started).when(exchange).isResponseStarted();
+            Mockito.doReturn(complete).when(exchange).isComplete();
+            return null;
+        };
+        Mockito.doAnswer(verification).when(jwt).handleJwt(jwtRequest, null, "/jwt", null);
+        Mockito.doAnswer(verification).when(swt).handleSwt(swtRequest, "/swt", null);
+
+        jwt.handleRequest(jwtRequest);
+        swt.handleRequest(swtRequest);
+
+        Mockito.verify(jwt).handleJwt(jwtRequest, null, "/jwt", null);
+        Mockito.verify(swt).handleSwt(swtRequest, "/swt", null);
+        assertAll(() -> assertEquals(expectedCalls, jwtCalls.get(), "JWT"),
+                () -> assertEquals(expectedCalls, swtCalls.get(), "SWT"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {400, 403, 500})
+    void standaloneAndUnifiedStopWhenRejectionCannotBeSent(int code) throws Exception {
+        var jwt = Mockito.mock(AbstractJwtVerifyHandler.class, Mockito.CALLS_REAL_METHODS);
+        var swt = Mockito.mock(AbstractSwtVerifyHandler.class, Mockito.CALLS_REAL_METHODS);
+        var security = Mockito.spy(unified);
+        var calls = new AtomicInteger();
+        HttpHandler downstream = exchange -> calls.incrementAndGet();
+        jwt.setNext(downstream);
+        swt.setNext(downstream);
+        security.setNext(downstream);
+
+        // Exercise the real status writer with a sender that never commits the response.
+        Answer<Status> reject = invocation -> {
+            HttpServerExchange exchange = invocation.getArgument(0);
+            var sender = Mockito.mock(Sender.class);
+            Mockito.doReturn(sender).when(exchange).getResponseSender();
+            var status = new Status("ERR10002");
+            status.setStatusCode(code);
+            unified.setExchangeStatus(exchange, status);
+            Mockito.verify(sender).send(Mockito.anyString());
+            assertEquals(code, exchange.getStatusCode());
+            assertFalse(exchange.isResponseStarted());
+            assertFalse(exchange.isComplete());
+            return null;
+        };
+        var jwtRequest = Mockito.spy(new HttpServerExchange(null).setRequestPath("/jwt"));
+        var swtRequest = Mockito.spy(new HttpServerExchange(null).setRequestPath("/swt"));
+        var unifiedRequest = Mockito.spy(new HttpServerExchange(null).setRequestPath("/jwt"));
+        Mockito.doAnswer(reject).when(jwt).handleJwt(jwtRequest, null, "/jwt", null);
+        Mockito.doAnswer(reject).when(swt).handleSwt(swtRequest, "/swt", null);
+        Mockito.doAnswer(reject).when(security).verifyUnifiedSecurity(unifiedRequest);
+
+        jwt.handleRequest(jwtRequest);
+        swt.handleRequest(swtRequest);
+        security.handleRequest(unifiedRequest);
+        assertEquals(0, calls.get());
     }
 
     @Test
