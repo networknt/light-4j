@@ -68,8 +68,32 @@ public class ApiKeyHandlerTest {
     static RoutingHandler getTestHandler() {
         return Handlers.routing()
                 .add(Methods.GET, "/test1", exchange -> exchange.getResponseSender().send("OK"))
+                .add(Methods.GET, "/test1/item", exchange -> exchange.getResponseSender().send("OK"))
+                .add(Methods.GET, "/test1-admin", exchange -> exchange.getResponseSender().send("OK"))
+                .add(Methods.GET, "/test1-other", exchange -> exchange.getResponseSender().send("OK"))
                 .add(Methods.GET, "/test2", exchange -> exchange.getResponseSender().send("OK"))
                 .add(Methods.GET, "/test3", exchange -> exchange.getResponseSender().send("OK"));
+    }
+
+    @Test
+    void siblingPathsRequireTheirOwnGrant() throws Exception {
+        try (var client = java.net.http.HttpClient.newHttpClient()) {
+            Assertions.assertAll(
+                    () -> assertPath(client, "/test1/item", "abcdefg", 200),
+                    () -> assertPath(client, "/test1-other", null, 401),
+                    () -> assertPath(client, "/test1-other", "abcdefg", 401),
+                    () -> assertPath(client, "/test1-admin", "abcdefg", 401),
+                    () -> assertPath(client, "/test1-admin", "admin-fixture", 200),
+                    () -> assertPath(client, "/test3", null, 200));
+        }
+    }
+
+    private static void assertPath(java.net.http.HttpClient client, String path, String key, int expected) throws Exception {
+        var request = java.net.http.HttpRequest.newBuilder(URI.create("http://localhost:17352" + path))
+                .timeout(java.time.Duration.ofSeconds(5));
+        if (key != null) request.header("x-gateway-apikey", key);
+        var response = client.send(request.build(), java.net.http.HttpResponse.BodyHandlers.discarding());
+        Assertions.assertEquals(expected, response.statusCode(), path);
     }
 
     /**
