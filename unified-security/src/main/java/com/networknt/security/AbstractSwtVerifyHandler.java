@@ -3,6 +3,7 @@ package com.networknt.security;
 import com.networknt.client.oauth.TokenInfo;
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.handler.RequestPathValidator;
 import com.networknt.httpstring.AttachmentConstants;
 import com.networknt.httpstring.HttpStringConstants;
 import com.networknt.monad.Result;
@@ -75,8 +76,8 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
-        if (UnifiedSecurityHandler.hasAmbiguousPath(exchange)) {
-            setExchangeStatus(exchange, new Status(UnifiedSecurityHandler.AMBIGUOUS_REQUEST_PATH));
+        if (RequestPathValidator.hasDotSegment(exchange)) {
+            setExchangeStatus(exchange, RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
             exchange.endExchange();
             return;
         }
