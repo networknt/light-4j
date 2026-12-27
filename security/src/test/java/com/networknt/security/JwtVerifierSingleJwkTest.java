@@ -48,7 +48,7 @@ public class JwtVerifierSingleJwkTest extends JwtVerifierJwkBase {
     public static final String KEY = "/oauth2/key";
 
     public static final String CLIENT_CONFIG_NAME = "client-single-auth";
-    static ClientConfig config;
+    private static Map<String, Object> previousClient;
     static SecurityConfig securityConfig;
 
     private static XnioWorker worker;
@@ -62,7 +62,10 @@ public class JwtVerifierSingleJwkTest extends JwtVerifierJwkBase {
     @BeforeAll
     public static void beforeClass() throws IOException {
         securityConfig = SecurityConfig.load(JwtVerifier.SECURITY_CONFIG);
-        config = ClientConfig.get(CLIENT_CONFIG_NAME);
+        Config cache = Config.getInstance();
+        previousClient = cache.getJsonMapConfig(ClientConfig.CONFIG_NAME);
+        cache.putInConfigCache(ClientConfig.CONFIG_NAME, cache.getJsonMapConfig(CLIENT_CONFIG_NAME));
+        Assertions.assertFalse(ClientConfig.get().isMultipleAuthServers());
         // Create xnio worker
         final Xnio xnio = Xnio.getInstance();
         final XnioWorker xnioWorker = xnio.createWorker(null, Http2Client.DEFAULT_OPTIONS);
@@ -234,6 +237,7 @@ public class JwtVerifierSingleJwkTest extends JwtVerifierJwkBase {
 
     @AfterAll
     public static void afterClass() {
+        Config.getInstance().putInConfigCache(ClientConfig.CONFIG_NAME, previousClient);
         worker.shutdown();
         if(server1 != null) {
             try {
