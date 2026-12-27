@@ -236,6 +236,54 @@ class SwtCredentialIsolationTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void removesCredentialsAfterVerification(boolean withScope) throws Exception {
+        var oldVerifier = AbstractSwtVerifyHandler.swtVerifier;
+        var oldConfig = AbstractSwtVerifyHandler.config;
+        var originalSettings = SecurityConfig.load().getMappedConfig();
+        var settings = new HashMap<>(originalSettings);
+        settings.put("enableVerifyScope", true);
+        settings.put("swtClientIdHeader", "X-Client-Id");
+        settings.put("swtClientSecretHeader", "X-Client-Secret");
+        try {
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, settings);
+            var security = SecurityConfig.load();
+            AbstractSwtVerifyHandler.config = security;
+            var stub = mock(SwtVerifier.class);
+            AbstractSwtVerifyHandler.swtVerifier = stub;
+            String secret = "secret-one-secret-two";
+            String primary = "primary-token";
+            String scope = "scope-token";
+            var info = new TokenInfo();
+            when(stub.verifySwt(primary, "/orders", null, "client", secret)).thenReturn(Success.of(info));
+            if (withScope) when(stub.verifySwt(scope, "/orders", null, "client", secret)).thenReturn(Success.of(info));
+            var exchange = new HttpServerExchange(null);
+            var headers = exchange.getRequestHeaders();
+            headers.put(Headers.AUTHORIZATION, "Bearer " + primary);
+            if (withScope) headers.put(HttpStringConstants.SCOPE_TOKEN, "Bearer " + scope);
+            headers.put(new HttpString("X-Client-Id"), "client");
+            headers.put(new HttpString("X-Client-Secret"), secret);
+            var handler = new AbstractSwtVerifyHandler() {
+                @Override
+                public List<String> getSpecScopes(HttpServerExchange request, Map<String, Object> audit) {
+                    return List.of();
+                }
+            };
+            assertNull(handler.handleSwt(exchange, "/orders", null));
+            assertNull(headers.getFirst("X-Client-Id"));
+            assertNull(headers.getFirst("X-Client-Secret"));
+            assertEquals("Bearer " + primary, headers.getFirst(Headers.AUTHORIZATION));
+            if (withScope) org.mockito.Mockito.verify(stub).verifySwt(scope, "/orders", null, "client", secret);
+        } finally {
+            AbstractSwtVerifyHandler.swtVerifier = oldVerifier;
+            AbstractSwtVerifyHandler.config = oldConfig;
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, originalSettings);
+        }
+    }
+
     private void assertCredentials(String token, String credentials) {
         String encoded = Base64.getEncoder().encodeToString(credentials.getBytes(StandardCharsets.UTF_8));
         assertEquals("Basic " + encoded, received.get("token=" + token));
