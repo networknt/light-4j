@@ -164,6 +164,8 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                     List<String> secondaryScopes = new ArrayList<>();
                     Status status = this.hasValidSecondaryScopes(exchange, scopeSwt, secondaryScopes, reqPath, jwkServiceIds, auditInfo);
                     if(status != null) return status;
+                    headerMap.remove(idHeader);
+                    headerMap.remove(secretHeader);
                     status = this.hasValidScope(exchange, scopeHeader, secondaryScopes, tokenInfo, getSpecScopes(exchange, auditInfo));
                     if(status != null) return status;
                 }

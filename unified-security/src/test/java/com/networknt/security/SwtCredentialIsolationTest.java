@@ -237,13 +237,13 @@ class SwtCredentialIsolationTest {
     }
 
     @ParameterizedTest
-    @ValueSource(booleans = {false, true})
-    void removesCredentialsAfterVerification(boolean withScope) throws Exception {
+    @CsvSource({"true, false", "true, true", "false, false"})
+    void removesCredentialsAfterVerification(boolean verifyScope, boolean withScope) throws Exception {
         var oldVerifier = AbstractSwtVerifyHandler.swtVerifier;
         var oldConfig = AbstractSwtVerifyHandler.config;
         var originalSettings = SecurityConfig.load().getMappedConfig();
         var settings = new HashMap<>(originalSettings);
-        settings.put("enableVerifyScope", true);
+        settings.put("enableVerifyScope", verifyScope);
         settings.put("swtClientIdHeader", "X-Client-Id");
         settings.put("swtClientSecretHeader", "X-Client-Secret");
         try {
@@ -268,6 +268,9 @@ class SwtCredentialIsolationTest {
             var handler = new AbstractSwtVerifyHandler() {
                 @Override
                 public List<String> getSpecScopes(HttpServerExchange request, Map<String, Object> audit) {
+                    assertTrue(verifyScope);
+                    assertNull(request.getRequestHeaders().getFirst("X-Client-Id"));
+                    assertNull(request.getRequestHeaders().getFirst("X-Client-Secret"));
                     return List.of();
                 }
             };
