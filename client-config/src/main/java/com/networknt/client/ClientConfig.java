@@ -139,7 +139,6 @@ public final class ClientConfig {
     @JsonProperty(ClientConfig.REQUEST)
     private RequestConfig request = null;
 
-    private static String configName = ClientConfig.CONFIG_NAME;
 
     private static volatile ClientConfig instance;
 
@@ -153,7 +152,6 @@ public final class ClientConfig {
      * @param configName String
      */
     private ClientConfig(String configName) {
-        this.configName = configName;
         mappedConfig = Config.getInstance().getJsonMapConfig(configName);
         if (mappedConfig != null) {
             setValues();
@@ -177,7 +175,7 @@ public final class ClientConfig {
     }
 
     public static ClientConfig get() {
-        return get(configName);
+        return get(CONFIG_NAME);
     }
 
     public static ClientConfig get(String configName) {
@@ -203,8 +201,7 @@ public final class ClientConfig {
                 return instance;
             }
         } else {
-            instance = new ClientConfig(configName);
-            return instance;
+            return new ClientConfig(configName);
         }
     }
 
