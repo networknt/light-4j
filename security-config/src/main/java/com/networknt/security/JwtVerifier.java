@@ -601,25 +601,7 @@ public class JwtVerifier extends TokenVerifier {
     }
 
     private String getServiceIdByRequestPath(ClientConfig clientConfig, String requestPath) {
-        Map<String, String> pathPrefixServices = clientConfig.getPathPrefixServices();
-        if(clientConfig.isMultipleAuthServers()) {
-            if (pathPrefixServices == null || pathPrefixServices.size() == 0) {
-                throw new ConfigException("pathPrefixServices property is missing or has an empty value in client.yml");
-            }
-            // lookup the serviceId based on the full path and the prefix mapping by iteration here.
-            String serviceId = null;
-            for (Map.Entry<String, String> entry : pathPrefixServices.entrySet()) {
-                if (requestPath.startsWith(entry.getKey())) {
-                    serviceId = entry.getValue();
-                }
-            }
-            if (serviceId == null) {
-                throw new ConfigException("serviceId cannot be identified in client.yml with the requestPath = " + requestPath);
-            }
-            return serviceId;
-        } else {
-            return null;
-        }
+        return clientConfig.isMultipleAuthServers() ? serviceForPath(clientConfig, requestPath) : null;
     }
 
     /** Bootstrap all configured JWK servers, keeping each service's cache keys separate. */

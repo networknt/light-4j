@@ -16,7 +16,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.StringJoiner;
 
 /**
@@ -75,23 +74,6 @@ public class SwtVerifier extends TokenVerifier {
             result = inspectToken(swt, services.next(), clientId, clientSecret);
         } while (result.isFailure() && services.hasNext());
         return result;
-    }
-
-    private static String serviceForPath(ClientConfig client, String requestPath) {
-        Map<String, String> paths = client.getPathPrefixServices();
-        if (paths == null || paths.isEmpty()) {
-            throw new ConfigException("pathPrefixServices property is missing or has an empty value in client.yml");
-        }
-        String serviceId = null;
-        for (Map.Entry<String, String> entry : paths.entrySet()) {
-            if (requestPath.startsWith(entry.getKey())) {
-                serviceId = entry.getValue();
-            }
-        }
-        if (serviceId == null) {
-            throw new ConfigException("serviceId cannot be identified in client.yml with the requestPath = " + requestPath);
-        }
-        return serviceId;
     }
 
     private static String safeOAuthError(String error) {

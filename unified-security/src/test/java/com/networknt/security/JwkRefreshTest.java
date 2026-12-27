@@ -7,11 +7,13 @@ import com.networknt.config.Config;
 import com.networknt.config.ConfigException;
 import com.sun.net.httpserver.HttpServer;
 import org.jose4j.jwk.JsonWebKey;
+import org.jose4j.jwk.JsonWebKeySet;
 import org.jose4j.jwk.RsaJsonWebKey;
 import org.jose4j.jwk.RsaJwkGenerator;
 import org.jose4j.jws.AlgorithmIdentifiers;
 import org.jose4j.jws.JsonWebSignature;
 import org.jose4j.jwt.JwtClaims;
+import org.jose4j.jwt.consumer.InvalidJwtSignatureException;
 import org.jose4j.jwt.consumer.InvalidJwtException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -49,6 +51,7 @@ class JwkRefreshTest {
     private final AtomicInteger calls = new AtomicInteger();
     private final AtomicInteger otherCalls = new AtomicInteger();
     private volatile String response = "{\"keys\":[]}";
+    private volatile String otherResponse;
     private RsaJsonWebKey signingKey;
     private HttpServer server;
 
@@ -58,9 +61,10 @@ class JwkRefreshTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/", exchange -> {
             try (exchange) {
-                var counter = exchange.getRequestURI().getPath().equals("/other") ? otherCalls : calls;
+                boolean other = exchange.getRequestURI().getPath().equals("/other");
+                var counter = other ? otherCalls : calls;
                 counter.incrementAndGet();
-                byte[] body = response.getBytes(StandardCharsets.UTF_8);
+                byte[] body = (other && otherResponse != null ? otherResponse : response).getBytes(StandardCharsets.UTF_8);
                 exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(200, body.length);
                 exchange.getResponseBody().write(body);
@@ -89,8 +93,8 @@ class JwkRefreshTest {
                 "serviceIdAuthServers", Map.of("first", first, "other", other)) : first;
         var client = new HashMap<>(originalClient);
         client.put("tls", Map.of("loadDefaultTrustStore", true, "loadKeyStore", false, "loadTrustStore", true));
-        client.put("pathPrefixServices", Map.of("/first", "first", "/other", "other", "/bad", "typo",
-                "/api/a", "first", "/api/b", "other"));
+        client.put("pathPrefixServices", new java.util.LinkedHashMap<>(Map.of("/first", "first", "/other", "other", "/bad", "typo",
+                "/api/a", "first", "/api/b", "other")));
         client.put("oauth", Map.of("multipleAuthServers", multiple, "token", Map.of("key", keys)));
         replace(ClientConfig.CONFIG_NAME, client);
     }
@@ -115,13 +119,17 @@ class JwkRefreshTest {
     }
 
     private String token(String kid) throws Exception {
+        return token(kid, signingKey);
+    }
+
+    private String token(String kid, RsaJsonWebKey key) throws Exception {
         var claims = new JwtClaims();
         claims.setSubject("fixture");
         claims.setExpirationTimeMinutesInTheFuture(5);
         var signature = new JsonWebSignature();
         signature.setAlgorithmHeaderValue(AlgorithmIdentifiers.RSA_USING_SHA256);
         signature.setKeyIdHeaderValue(kid);
-        signature.setKey(signingKey.getPrivateKey());
+        signature.setKey(key.getPrivateKey());
         signature.setPayload(claims.toJson());
         return signature.getCompactSerialization();
     }
@@ -133,6 +141,77 @@ class JwkRefreshTest {
 
     private static void reject(JwtVerifier verifier, String token) {
         assertThrows(VerificationException.class, () -> verifier.verifyJwt(token, false, true));
+    }
+
+    @Test
+    void blankPrefixDoesNotActAsRoot() {
+        configureClient(true);
+        var client = ClientConfig.get();
+        var paths = client.getPathPrefixServices();
+        paths.clear();
+        paths.put("", "first");
+        paths.put("/orders", "other");
+        assertThrows(ConfigException.class, () -> TokenVerifier.serviceForPath(client, "/unmapped"));
+        assertEquals("other", TokenVerifier.serviceForPath(client, "/orders"));
+    }
+
+    @Test
+    void blankServiceDoesNotFallBackToParent() {
+        configureClient(true);
+        var client = ClientConfig.get();
+        var paths = client.getPathPrefixServices();
+        paths.clear();
+        paths.put("/orders", "first");
+        paths.put("/orders/admin", " ");
+        assertThrows(ConfigException.class, () -> TokenVerifier.serviceForPath(client, "/orders/admin/1"));
+        paths.put("/orders/admin/users", "other");
+        assertEquals("other", TokenVerifier.serviceForPath(client, "/orders/admin/users"));
+    }
+
+    @Test
+    void fallsBackToTheNearestMatchingSegment() {
+        configureClient(true);
+        var client = ClientConfig.get();
+        var paths = client.getPathPrefixServices();
+        paths.clear();
+        paths.put("/orders/admin", "admin");
+        paths.put("/orders/", "children");
+        paths.put("/orders", "orders");
+        paths.put("/", "root");
+
+        assertEquals("root", TokenVerifier.serviceForPath(client, "/"));
+        assertEquals("root", TokenVerifier.serviceForPath(client, "/orders-admin"));
+        assertEquals("orders", TokenVerifier.serviceForPath(client, "/orders"));
+        assertEquals("children", TokenVerifier.serviceForPath(client, "/orders/"));
+        assertEquals("children", TokenVerifier.serviceForPath(client, "/orders/administrator"));
+        assertEquals("admin", TokenVerifier.serviceForPath(client, "/orders/admin"));
+        assertEquals("admin", TokenVerifier.serviceForPath(client, "/orders/admin/1"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void matchesLongestWholePathPrefix(boolean specificFirst) throws Exception {
+        var verifier = verifier(true);
+        publish("current");
+        String current = token("current");
+        var parentKey = RsaJwkGenerator.generateJwk(2048);
+        parentKey.setKeyId("current");
+        otherResponse = new JsonWebKeySet(parentKey).toJson(JsonWebKey.OutputControlLevel.PUBLIC_ONLY);
+        String parent = token("current", parentKey);
+        var paths = ClientConfig.get().getPathPrefixServices();
+        paths.clear();
+        if (specificFirst) paths.put("/orders/admin", "first");
+        paths.put("/orders", "other");
+        if (!specificFirst) paths.put("/orders/admin", "first");
+        assertEquals("fixture", verifier.verifyJwt(current, false, true, null, "/orders/admin/1", null).getSubject());
+        assertEquals("fixture", verifier.verifyJwt(parent, false, true, null, "/orders/1", null).getSubject());
+        assertThrows(InvalidJwtSignatureException.class,
+                () -> verifier.verifyJwt(parent, false, true, null, "/orders/admin/1", null));
+        assertThrows(InvalidJwtSignatureException.class,
+                () -> verifier.verifyJwt(current, false, true, null, "/orders/1", null));
+        var error = assertThrows(ConfigException.class,
+                () -> verifier.verifyJwt(current, false, true, null, "/orders-admin", null));
+        assertTrue(error.getMessage().contains("serviceId cannot be identified"));
     }
 
     @Test
