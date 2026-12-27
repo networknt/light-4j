@@ -2,6 +2,7 @@ package com.networknt.mcp;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
+import com.networknt.utility.PathPolicy;
 import com.networknt.access.AccessControlConfig;
 import com.networknt.config.Config;
 import com.networknt.config.JsonMapper;
@@ -698,6 +699,15 @@ public class McpHandler implements MiddlewareHandler {
         }
     }
 
+    static boolean matchesToolPrefix(String endpoint, String prefix) {
+        if (endpoint == null || prefix == null || prefix.isBlank()) return false;
+        if (prefix.equals(endpoint)) return true;
+        int separator = endpoint.lastIndexOf('@');
+        String path = separator > 0 && separator < endpoint.length() - 1
+                ? endpoint.substring(0, separator) : endpoint;
+        return PathPolicy.matchesPathPrefix(path, prefix);
+    }
+
     /**
      * Check fine-grained access control for a tool call using the RuleExecutor.
      * Returns true if access is allowed, false if denied.
@@ -728,9 +738,8 @@ public class McpHandler implements MiddlewareHandler {
             return true;
         }
 
-        // Check skipPathPrefixes against toolName
         if (accessControlConfig.getSkipPathPrefixes() != null &&
-                accessControlConfig.getSkipPathPrefixes().stream().anyMatch(endpoint::startsWith)) {
+                accessControlConfig.getSkipPathPrefixes().stream().anyMatch(prefix -> matchesToolPrefix(endpoint, prefix))) {
             if(logger.isTraceEnabled()) logger.trace("Skipping access control for tool {} based on skipPathPrefixes", endpoint);
             return true;
         }

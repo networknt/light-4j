@@ -90,6 +90,18 @@ public class BasicAuthHandlerTest {
         }
     }
 
+    @Test
+    public void userPathsRequireWholeSegments() throws Exception {
+        var connection = (HttpURLConnection) java.net.URI.create("http://localhost:17352/v2/petstore").toURL().openConnection();
+        try {
+            connection.setReadTimeout(5000);
+            connection.setRequestProperty("Authorization", "Basic " + encodeCredentials("user2", "password"));
+            Assertions.assertEquals(401, connection.getResponseCode());
+        } finally {
+            connection.disconnect();
+        }
+    }
+
     static RoutingHandler getTestHandler() {
         return Handlers.routing().add(Methods.GET, "/v2/pet", exchange -> exchange.getResponseSender().send("OK"));
     }
