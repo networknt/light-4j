@@ -299,6 +299,9 @@ public class UnifiedSecurityConfig {
                 throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "].prefix is required and must be a string." + hint);
             }
             if (prefix.isBlank()) {
+                if (value.get(HMAC_PROFILE) != null) {
+                    throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "].prefix must not be blank for an HMAC rule.");
+                }
                 logger.warn("Ignoring blank pathPrefixAuths[{}].prefix", index);
                 continue;
             }

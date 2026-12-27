@@ -11,6 +11,24 @@ import java.util.Map;
 
 public class UnifiedSecurityConfigTest {
     @Test
+    void blankHmacPrefixStopsStartupBeforeFallbackInBothFormats() {
+        String name = "unified-blank-hmac-prefix";
+        for (Object rules : List.of(List.of(Map.of("prefix", "  ", "hmacProfile", "github"),
+                Map.of("prefix", "/", "jwt", true)), """
+                [{"prefix":"","hmacProfile":"github"},{"prefix":"/","jwt":true}]
+                """)) {
+            Config.getInstance().putInConfigCache(name, Map.of("enabled", true, "pathPrefixAuths", rules));
+            try {
+                ConfigException error = Assertions.assertThrows(ConfigException.class,
+                        () -> UnifiedSecurityConfig.load(name));
+                Assertions.assertEquals("pathPrefixAuths[0].prefix must not be blank for an HMAC rule.", error.getMessage());
+            } finally {
+                Config.getInstance().clearConfigCache(name);
+            }
+        }
+    }
+
+    @Test
     void warnsAndIgnoresBlankPrefixesInBothFormats() {
         var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(UnifiedSecurityConfig.class);
         var warnings = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
