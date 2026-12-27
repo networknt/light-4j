@@ -1,16 +1,18 @@
 package com.networknt.client;
 
 import com.networknt.client.oauth.TokenKeyRequest;
-import com.networknt.config.JsonMapper;
+import com.networknt.config.Config;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
-import java.io.IOException;
 import java.util.Map;
 
 import static com.networknt.client.ClientConfig.CLIENT_CREDENTIALS;
 import static com.networknt.client.ClientConfig.SERVICE_ID_AUTH_SERVERS;
-import static junit.framework.TestCase.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Test the client.yml with multiple auth servers in the configuration for
@@ -18,11 +20,20 @@ import static junit.framework.TestCase.assertTrue;
  */
 public class MultipleAuthServerTest {
     public static final String CONFIG_NAME = "client-multiple";
+    private static Map<String, Object> previousClient;
     static ClientConfig config;
 
     @BeforeAll
-    public static void beforeClass() throws IOException {
-        config = ClientConfig.get(CONFIG_NAME);
+    public static void beforeClass() {
+        Config cache = Config.getInstance();
+        previousClient = cache.getJsonMapConfig(ClientConfig.CONFIG_NAME);
+        cache.putInConfigCache(ClientConfig.CONFIG_NAME, cache.getJsonMapConfig(CONFIG_NAME));
+        config = ClientConfig.get();
+    }
+
+    @AfterAll
+    static void restoreClientSettings() {
+        Config.getInstance().putInConfigCache(ClientConfig.CONFIG_NAME, previousClient);
     }
 
     @Test
@@ -46,20 +57,13 @@ public class MultipleAuthServerTest {
     @Test
     public void testKeyConfig() {
         ClientConfig clientConfig = ClientConfig.get();
-        if (clientConfig.getOAuth().isMultipleAuthServers()) {
-            // iterate all the configured auth server to get JWK.
-            OAuthTokenConfig tokenConfig = clientConfig.getOAuth().getToken();
-            OAuthTokenKeyConfig keyConfig = tokenConfig.getKey();
-            Map<String, AuthServerConfig> serviceIdAuthServers = keyConfig.getServiceIdAuthServers();
-            if (serviceIdAuthServers == null) {
-                throw new RuntimeException("serviceIdAuthServers property is missing in the token key configuration");
-            }
-            for (Map.Entry<String, AuthServerConfig> entry : serviceIdAuthServers.entrySet()) {
-                AuthServerConfig authServerConfig = entry.getValue();
-                System.out.println(JsonMapper.toJson(authServerConfig));
-                TokenKeyRequest keyRequest = new TokenKeyRequest(null, true, authServerConfig);
-                System.out.println("keyRequest = " + JsonMapper.toJson(keyRequest));
-            }
+        assertTrue(clientConfig.getOAuth().isMultipleAuthServers());
+        OAuthTokenKeyConfig keyConfig = clientConfig.getOAuth().getToken().getKey();
+        Map<String, AuthServerConfig> servers = keyConfig.getServiceIdAuthServers();
+        assertFalse(servers.isEmpty());
+        for (AuthServerConfig server : servers.values()) {
+            TokenKeyRequest request = new TokenKeyRequest(null, true, server);
+            assertEquals(server.getServerUrl(), request.getServerUrl());
         }
     }
 }
