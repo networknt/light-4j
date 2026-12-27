@@ -4,6 +4,8 @@
 
 ### Fixed
 
+- Standalone JWT and SWT handlers now reject dot segments in the request path or URI with HTTP 400 (`ERR10099`) before applying authentication skip rules, matching unified security. **Before upgrading**, update clients and proxies to send paths without `.` or `..` segments, including encoded forms and segments with path parameters. Names such as `/.well-known` and `/file.txt` remain valid. See [#2972](https://github.com/networknt/light-4j/issues/2972).
+
 - JWT and SWT now select the longest matching path prefix on a segment boundary. Blank prefixes are ignored. Use `/` for a catch-all. A blank service ID on the winning prefix fails lookup without falling back. Before upgrading, check overlapping `pathPrefixServices` entries and partial matches such as `/orders` for `/orders-admin`. Requests that relied on a partial match now fail with a server error unless another prefix matches, so add an entry for each of those paths. See [#2926](https://github.com/networknt/light-4j/issues/2926).
 
 - Token exchange preserves path prefix order through Config Server JSON loading and config key injection. Blank default auth types are treated as unset, blank path mappings are skipped with a warning, and surrounding whitespace is trimmed. Auth type, request header and shared config environment variable lookups use locale-independent casing.
