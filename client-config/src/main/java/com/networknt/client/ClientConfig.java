@@ -139,7 +139,6 @@ public final class ClientConfig {
     @JsonProperty(ClientConfig.REQUEST)
     private RequestConfig request = null;
 
-
     private static volatile ClientConfig instance;
 
     private ClientConfig() {
