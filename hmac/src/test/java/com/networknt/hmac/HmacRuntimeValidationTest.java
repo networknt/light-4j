@@ -90,6 +90,22 @@ class HmacRuntimeValidationTest {
     }
 
     @Test
+    void reportsOriginalIndexAfterIgnoredBlankRule() {
+        Map<String, Object> blank = Map.of("prefix", " ");
+        var invalid = rule(false, false, true, false, false);
+        var configError = Assertions.assertThrows(ConfigException.class,
+                () -> unified("invalid-index", List.of(blank, invalid), List.of()));
+        var unknown = rule(false, false, false, false, false);
+        unknown.put("hmacProfile", "missing");
+        var config = unified("runtime-index", List.of(blank, unknown), List.of());
+        var runtimeError = Assertions.assertThrows(ConfigException.class,
+                () -> runtime("missing-profile", config));
+        Assertions.assertAll(
+                () -> Assertions.assertTrue(configError.getMessage().contains("pathPrefixAuths[1]"), configError.getMessage()),
+                () -> Assertions.assertTrue(runtimeError.getMessage().contains("pathPrefixAuths[1]"), runtimeError.getMessage()));
+    }
+
+    @Test
     void rejectsUnsupportedFactorCombinationsAndUnknownProfiles() {
         Assertions.assertThrows(ConfigException.class,
                 () -> compile("basic", rule(false, false, true, false, false)));

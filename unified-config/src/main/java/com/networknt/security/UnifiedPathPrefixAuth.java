@@ -8,6 +8,13 @@ import java.util.List;
 
 public class UnifiedPathPrefixAuth {
 
+    // Position before blank policies were removed. Programmatic rules have no source index.
+    transient int sourceIndex = -1;
+
+    public int sourceIndexOr(int fallback) {
+        return sourceIndex >= 0 ? sourceIndex : fallback;
+    }
+
     @StringField(configFieldName = "prefix")
     String prefix;
 
