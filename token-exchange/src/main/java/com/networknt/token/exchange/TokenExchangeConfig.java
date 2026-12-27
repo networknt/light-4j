@@ -10,6 +10,7 @@ import com.networknt.token.exchange.schema.TokenSchema;
 
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 @ConfigSchema(
@@ -307,7 +308,7 @@ public class TokenExchangeConfig {
         }
 
         if (value instanceof String authStr) {
-            return AuthType.valueOf(authStr.toUpperCase());
+            return AuthType.valueOf(authStr.toUpperCase(Locale.ROOT));
         }
 
         return null;
