@@ -3,12 +3,12 @@ package com.networknt.security;
 import com.networknt.client.oauth.TokenInfo;
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.handler.RequestPathValidator;
 import com.networknt.httpstring.AttachmentConstants;
 import com.networknt.httpstring.HttpStringConstants;
 import com.networknt.monad.Result;
 import com.networknt.status.Status;
 import com.networknt.utility.Constants;
-import com.networknt.utility.StringUtils;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
@@ -40,6 +40,22 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
     public static volatile SecurityConfig config;
     public volatile HttpHandler next;
 
+    static SwtVerifier currentVerifier() {
+        SecurityConfig current = SecurityConfig.load();
+        if (config != current || swtVerifier == null) {
+            synchronized (AbstractSwtVerifyHandler.class) {
+                // Re-read after waiting so an older request cannot restore stale settings.
+                current = SecurityConfig.load();
+                if (config != current || swtVerifier == null) {
+                    swtVerifier = new SwtVerifier(current);
+                    // Publish the config only after its verifier was constructed successfully.
+                    config = current;
+                }
+            }
+        }
+        return swtVerifier;
+    }
+
     @Override
     public HttpHandler getNext() {
         return next;
@@ -54,27 +70,26 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
 
     @Override
     public boolean isEnabled() {
+        currentVerifier();
         return config.isEnableVerifySwt();
     }
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
-        SecurityConfig securityConfig = SecurityConfig.load();
-        if (securityConfig != config) {
-            synchronized (AbstractSwtVerifyHandler.class) {
-                if (securityConfig != config) {
-                    config = securityConfig;
-                    swtVerifier = new SwtVerifier(config);
-                }
-            }
+        if (RequestPathValidator.hasDotSegment(exchange)) {
+            setExchangeStatus(exchange, RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
+            exchange.endExchange();
+            return;
         }
+        currentVerifier();
         if (logger.isDebugEnabled())
             logger.debug("SwtVerifyHandler.handleRequest starts.");
 
         String reqPath = exchange.getRequestPath();
 
         // if request path is in the skipPathPrefixes in the config, call the next handler directly to skip the security check.
-        if (config.getSkipPathPrefixes() != null && config.getSkipPathPrefixes().stream().anyMatch(reqPath::startsWith)) {
+        if (config.getSkipPathPrefixes() != null && config.getSkipPathPrefixes().stream()
+                .anyMatch(prefix -> UnifiedSecurityConfig.matchesPathPrefix(reqPath, prefix))) {
             if(logger.isTraceEnabled())
                 logger.trace("Skip request path base on skipPathPrefixes for " + reqPath);
             Handler.next(exchange, next);
@@ -84,6 +99,8 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
         }
         // only UnifiedSecurityHandler will have the jwkServiceIds as the third parameter.
         Status status = handleSwt(exchange, reqPath, null);
+        // The status is set before the rejection is sent, even if the response never starts.
+        if (exchange.isResponseStarted() || exchange.isComplete() || exchange.getStatusCode() >= 400) return;
         if(status != null) {
             setExchangeStatus(exchange, status);
             exchange.endExchange();
@@ -95,12 +112,11 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
 
 
     public Status handleSwt(HttpServerExchange exchange, String reqPath, List<String> jwkServiceIds) throws Exception {
+        SwtVerifier verifier = currentVerifier();
         Map<String, Object> auditInfo = null;
         HeaderMap headerMap = exchange.getRequestHeaders();
         String authorization = headerMap.getFirst(Headers.AUTHORIZATION);
 
-        if (logger.isTraceEnabled() && authorization != null && authorization.length() > 10)
-            logger.trace("Authorization header = " + authorization.substring(0, 10));
         // if an empty authorization header or a value length less than 6 ("Basic "), return an error
         if(authorization == null ) {
             Status status = new Status(STATUS_MISSING_AUTH_TOKEN);
@@ -114,12 +130,12 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
             authorization = this.getScopeToken(authorization, headerMap);
             String swt = SwtVerifier.getTokenFromAuthorization(authorization);
             if (swt != null) {
-                if (logger.isTraceEnabled())
-                    logger.trace("parsed swt from authorization = " + swt.substring(0, 10));
-                String swtClientId = headerMap.getFirst(config.getSwtClientIdHeader());
-                String swtClientSecret = headerMap.getFirst(config.getSwtClientSecretHeader());
-                if(logger.isTraceEnabled()) logger.trace("header swtClientId = " + swtClientId + ", header swtClientSecret = " + StringUtils.maskHalfString(swtClientSecret));
-                Result<TokenInfo> tokenInfoResult = swtVerifier.verifySwt(swt, reqPath, jwkServiceIds, swtClientId, swtClientSecret);
+                SecurityConfig settings = config;
+                String idHeader = settings.getSwtClientIdHeader();
+                String secretHeader = settings.getSwtClientSecretHeader();
+                String swtClientId = headerMap.getFirst(idHeader);
+                String swtClientSecret = headerMap.getFirst(secretHeader);
+                Result<TokenInfo> tokenInfoResult = verifier.verifySwt(swt, reqPath, jwkServiceIds, swtClientId, swtClientSecret);
                 if(tokenInfoResult.isFailure()) {
                     // return error status to the user.
                     if (logger.isTraceEnabled()) logger.trace("SwtVerifyHandler.handleRequest ends with an error {}", tokenInfoResult.getError());
@@ -157,19 +173,32 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                     List<String> secondaryScopes = new ArrayList<>();
                     Status status = this.hasValidSecondaryScopes(exchange, scopeSwt, secondaryScopes, reqPath, jwkServiceIds, auditInfo);
                     if(status != null) return status;
+                    headerMap.remove(idHeader);
+                    headerMap.remove(secretHeader);
                     status = this.hasValidScope(exchange, scopeHeader, secondaryScopes, tokenInfo, getSpecScopes(exchange, auditInfo));
                     if(status != null) return status;
                 }
-                // pass through claims through request headers after verification is done.
-                if(config.getPassThroughClaims() != null && config.getPassThroughClaims().size() > 0) {
-                    for(Map.Entry<String, String> entry: config.getPassThroughClaims().entrySet()) {
+                headerMap.remove(idHeader);
+                headerMap.remove(secretHeader);
+                Map<String, String> mappings = config.getPassThroughClaims();
+                if (mappings != null) {
+                    // Clear client values before writing any claims that share a destination header.
+                    mappings.values().forEach(headerMap::remove);
+                    for (Map.Entry<String, String> entry : mappings.entrySet()) {
                         String key = entry.getKey();
                         String header = entry.getValue();
-                        Field field = tokenInfo.getClass().getDeclaredField(key);
-                        field.setAccessible(true);
-                        Object value = field.get(tokenInfo);
-                        if(logger.isTraceEnabled()) logger.trace("pass through header {} with value {}", header, value);
-                        headerMap.put(new HttpString(header), value.toString());
+                        Object value;
+                        try {
+                            Field field = tokenInfo.getClass().getDeclaredField(key);
+                            field.setAccessible(true);
+                            value = field.get(tokenInfo);
+                        } catch (NoSuchFieldException _) {
+                            logger.debug("SWT has no field {} mapped to header {}", key, header);
+                            continue;
+                        }
+                        if (value != null) {
+                            headerMap.put(new HttpString(header), value.toString());
+                        }
                     }
                 }
                 if (logger.isTraceEnabled())
@@ -254,13 +283,10 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
      */
     protected Status hasValidSecondaryScopes(HttpServerExchange exchange, String scopeSwt, List<String> secondaryScopes, String reqPath, List<String> jwkServiceIds, Map<String, Object> auditInfo) {
         if (scopeSwt != null) {
-            if (logger.isTraceEnabled())
-                logger.trace("start verifying scope token = " + scopeSwt.substring(0, 10));
             try {
                 HeaderMap headerMap = exchange.getRequestHeaders();
                 String swtClientId = headerMap.getFirst(config.getSwtClientIdHeader());
                 String swtClientSecret = headerMap.getFirst(config.getSwtClientSecretHeader());
-                if(logger.isTraceEnabled()) logger.trace("header swtClientId = " + swtClientId + ", header swtClientSecret = " + StringUtils.maskHalfString(swtClientSecret));
                 Result<TokenInfo> scopeTokenInfo = swtVerifier.verifySwt(scopeSwt, reqPath, jwkServiceIds, swtClientId, swtClientSecret);
                 if(scopeTokenInfo.isFailure()) {
                     return scopeTokenInfo.getError();
@@ -272,9 +298,8 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                     auditInfo.put(Constants.SCOPE_CLIENT_ID_STRING, tokenInfo.getClientId());
                 }
             } catch (Exception e) {
-                // only the ClientException is possible here.
-                logger.error("Exception", e);
-                return new Status(STATUS_CLIENT_EXCEPTION, e.getMessage());
+                logger.error("Scope token verification failed: {}", e.getClass().getSimpleName());
+                return new Status(STATUS_CLIENT_EXCEPTION, "Scope token verification failed");
             }
         }
         return null;
@@ -305,9 +330,6 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
 
             // get the swt token from the X-Scope-Token header in this case and allow the verification done with the secondary token.
             returnToken = headerMap.getFirst(HttpStringConstants.SCOPE_TOKEN);
-
-            if (logger.isTraceEnabled() && returnToken != null && returnToken.length() > 10)
-                logger.trace("The replaced authorization from X-Scope-Token header = " + returnToken.substring(0, 10));
         }
         return returnToken;
     }

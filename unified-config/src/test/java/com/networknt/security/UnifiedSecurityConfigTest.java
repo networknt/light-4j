@@ -11,6 +11,93 @@ import java.util.Map;
 
 public class UnifiedSecurityConfigTest {
     @Test
+    void warnsAndIgnoresBlankPrefixesInBothFormats() {
+        var logger = (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(UnifiedSecurityConfig.class);
+        var warnings = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        warnings.start();
+        logger.addAppender(warnings);
+        String name = "unified-blank-prefix";
+        try {
+            for (Object rules : List.of(List.of(Map.of("prefix", "  "), Map.of("prefix", "/", "jwt", true)),
+                    """
+                    [{"prefix":""},{"prefix":"/","jwt":true}]
+                    """)) {
+                warnings.list.clear();
+                Config.getInstance().clearConfigCache(name);
+                Config.getInstance().putInConfigCache(name, Map.of("enabled", true, "pathPrefixAuths", rules));
+                var policies = UnifiedSecurityConfig.load(name).getPathPrefixAuths();
+                Assertions.assertEquals(1, policies.size());
+                Assertions.assertTrue(policies.get(0).isJwt());
+                Assertions.assertTrue(warnings.list.stream().anyMatch(event ->
+                        event.getLevel() == ch.qos.logback.classic.Level.WARN
+                                && event.getFormattedMessage().contains("pathPrefixAuths[0].prefix")));
+            }
+        } finally {
+            Config.getInstance().clearConfigCache(name);
+            logger.detachAppender(warnings);
+            warnings.stop();
+        }
+    }
+
+    @Test
+    void missingPrefixReportsOriginalIndexAfterBlankEntry() {
+        ConfigException error = Assertions.assertThrows(ConfigException.class, () ->
+                UnifiedSecurityConfig.populatePathPrefixAuths(List.of(Map.of("prefix", " "), Map.of("jwt", true))));
+        Assertions.assertTrue(error.getMessage().contains("pathPrefixAuths[1].prefix"), error.getMessage());
+    }
+
+    @Test
+    void rejectsMissingPrefixInYamlList() {
+        assertMissingPrefix("unified-missing-prefix");
+    }
+
+    @Test
+    void rejectsMissingPrefixInJsonString() {
+        Config.getInstance().putInConfigCache("unified-missing-prefix-json", Map.of("enabled", true, "pathPrefixAuths", """
+                [{"pathPrefix":"/admin","jwt":true},{"prefix":"/","basic":true}]
+                """));
+        assertMissingPrefix("unified-missing-prefix-json");
+    }
+
+    private void assertMissingPrefix(String name) {
+        try {
+            ConfigException error = Assertions.assertThrows(ConfigException.class,
+                    () -> UnifiedSecurityConfig.load(name));
+            Assertions.assertTrue(error.getMessage().contains("pathPrefixAuths[0].prefix"), error.getMessage());
+            Assertions.assertTrue(error.getMessage().contains("'prefix' instead of 'pathPrefix'"), error.getMessage());
+        } finally {
+            Config.getInstance().clearConfigCache(name);
+        }
+    }
+
+    @Test
+    void simpleJwtServiceListIsIndependentOfJwtServiceList() {
+        var policies = UnifiedSecurityConfig.populatePathPrefixAuths(List.of(
+                Map.of("prefix", "/simple", "sjwkServiceIds", List.of("simple")),
+                Map.of("prefix", "/both", "jwkServiceIds", "", "sjwkServiceIds", "  ")));
+        Assertions.assertEquals(List.of("simple"), policies.get(0).getSjwkServiceIds());
+        Assertions.assertTrue(policies.get(1).getJwkServiceIds().isEmpty());
+        Assertions.assertTrue(policies.get(1).getSjwkServiceIds().isEmpty());
+    }
+
+    @Test
+    void emptyAnonymousEntriesDoNotOpenProtectedPaths() {
+        String name = "unified-security-empty-prefix";
+        for (String setting : List.of("", ",/health")) {
+            try {
+                Config.getInstance().putInConfigCache(name, Map.of(
+                        UnifiedSecurityConfig.ENABLED, true,
+                        UnifiedSecurityConfig.ANONYMOUS_PREFIXES, setting));
+                UnifiedSecurityConfig config = UnifiedSecurityConfig.load(name);
+                Assertions.assertFalse(config.isAnonymousPath("/admin"));
+                Assertions.assertEquals(!setting.isEmpty(), config.isAnonymousPath("/health"));
+            } finally {
+                Config.getInstance().clearConfigCache(name);
+            }
+        }
+    }
+
+    @Test
     public void testLoadConfig() {
         UnifiedSecurityConfig config = UnifiedSecurityConfig.load();
         Assertions.assertTrue(config.isEnabled());

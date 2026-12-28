@@ -3,6 +3,7 @@ package com.networknt.security;
 import com.networknt.exception.ExpiredTokenException;
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.handler.RequestPathValidator;
 import com.networknt.httpstring.AttachmentConstants;
 import com.networknt.httpstring.HttpStringConstants;
 import com.networknt.status.Status;
@@ -20,6 +21,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.*;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.LongSupplier;
 
 public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler implements MiddlewareHandler, IJwtVerifyHandler {
     static final Logger logger = LoggerFactory.getLogger(AbstractJwtVerifyHandler.class);
@@ -41,18 +45,71 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
 
     public volatile HttpHandler next;
 
+    static final String VERIFIER_UNAVAILABLE = "ERR10100";
+    private static final AtomicBoolean rebuilding = new AtomicBoolean();
+    // Accessed only by the thread holding the rebuild slot.
+    private static FailedReload failure;
+
+    private record FailedReload(SecurityConfig settings, long failedAt) {
+        boolean coolingDown(SecurityConfig current, long now) {
+            return settings == current && now - failedAt < TimeUnit.SECONDS.toNanos(30);
+        }
+    }
+
+    // REST and hybrid skip checks read this inherited field, even when keys are unavailable.
+    private static SecurityConfig currentConfig() {
+        SecurityConfig current = SecurityConfig.load();
+        if (config != current) {
+            synchronized (AbstractJwtVerifyHandler.class) {
+                config = SecurityConfig.load();
+                return config;
+            }
+        }
+        return current;
+    }
+
+    static JwtVerifier currentVerifier() {
+        return currentVerifier(System::nanoTime);
+    }
+
+    // A null result means verification is temporarily unavailable. Never fall back to old keys.
+    static JwtVerifier currentVerifier(LongSupplier clock) {
+        SecurityConfig current = currentConfig();
+        JwtVerifier active = jwtVerifier;
+        if (active != null && active.settings == current) return active;
+        if (!rebuilding.compareAndSet(false, true)) return null;
+        try {
+            current = currentConfig();
+            active = jwtVerifier;
+            if (active != null && active.settings == current) return active;
+            if (failure != null && failure.coolingDown(current, clock.getAsLong())) return null;
+
+            JwtVerifier replacement;
+            try {
+                replacement = new JwtVerifier(current);
+            } catch (RuntimeException e) {
+                failure = new FailedReload(current, clock.getAsLong());
+                logger.error("JWT verifier initialization failed. Retrying in 30 seconds.", e);
+                return null;
+            }
+            if (SecurityConfig.load() != current) return null;
+            jwtVerifier = replacement;
+            failure = null;
+            return replacement;
+        } finally {
+            rebuilding.set(false);
+        }
+    }
+
     @Override
     @SuppressWarnings("unchecked")
     public void handleRequest(final HttpServerExchange exchange) throws Exception {
-        SecurityConfig securityConfig = SecurityConfig.load();
-        if (securityConfig != config) {
-            synchronized (AbstractJwtVerifyHandler.class) {
-                if (securityConfig != config) {
-                    config = securityConfig;
-                    jwtVerifier = new JwtVerifier(config);
-                }
-            }
+        if (RequestPathValidator.hasDotSegment(exchange)) {
+            setExchangeStatus(exchange, RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
+            exchange.endExchange();
+            return;
         }
+        currentConfig();
         if (logger.isDebugEnabled())
             logger.debug("JwtVerifyHandler.handleRequest starts.");
 
@@ -62,9 +119,16 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
             return;
         }
 
+        if (currentVerifier() == null) {
+            setExchangeStatus(exchange, new Status(VERIFIER_UNAVAILABLE));
+            exchange.endExchange();
+            return;
+        }
         String reqPath = exchange.getRequestPath();
         // only UnifiedSecurityHandler will have the jwkServiceIds as the third parameter.
         Status status = handleJwt(exchange, null, reqPath, null);
+        // The status is set before the rejection is sent, even if the response never starts.
+        if (exchange.isResponseStarted() || exchange.isComplete() || exchange.getStatusCode() >= 400) return;
         if(status != null) {
             setExchangeStatus(exchange, status);
             exchange.endExchange();
@@ -84,6 +148,8 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
      * @throws Exception exception.
      */
     public Status handleJwt(HttpServerExchange exchange, String pathPrefix, String reqPath, List<String> jwkServiceIds) throws Exception {
+        JwtVerifier verifier = currentVerifier();
+        if (verifier == null) return new Status(VERIFIER_UNAVAILABLE);
         Map<String, Object> auditInfo = null;
         HeaderMap headerMap = exchange.getRequestHeaders();
         String authorization = headerMap.getFirst(Headers.AUTHORIZATION);
@@ -113,7 +179,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
 
                 try {
 
-                    JwtClaims claims = jwtVerifier.verifyJwt(jwt, ignoreExpiry, true, pathPrefix, reqPath, jwkServiceIds);
+                    JwtClaims claims = verifier.verifyJwt(jwt, ignoreExpiry, true, pathPrefix, reqPath, jwkServiceIds);
 
                     if (logger.isTraceEnabled())
                         logger.trace("claims = " + claims.toJson());
@@ -188,14 +254,17 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
                             }
                         }
                     }
-                    // pass through claims through request headers after verification is done.
-                    if(config.getPassThroughClaims() != null && config.getPassThroughClaims().size() > 0) {
-                        for(Map.Entry<String, String> entry: config.getPassThroughClaims().entrySet()) {
+                    Map<String, String> mappings = config.getPassThroughClaims();
+                    if (mappings != null) {
+                        // Clear client values before writing any claims that share a destination header.
+                        mappings.values().forEach(headerMap::remove);
+                        for (Map.Entry<String, String> entry : mappings.entrySet()) {
                             String key = entry.getKey();
                             String header = entry.getValue();
                             Object value = claims.getClaimValue(key);
-                            if(logger.isTraceEnabled()) logger.trace("pass through header {} with value {}", header, value);
-                            headerMap.put(new HttpString(header), value.toString());
+                            if (value != null) {
+                                headerMap.put(new HttpString(header), value.toString());
+                            }
                         }
                     }
                     if (logger.isTraceEnabled())
@@ -422,7 +491,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
 
     @Override
     public boolean isEnabled() {
-        return config.isEnableVerifyJwt();
+        return SecurityConfig.load().isEnableVerifyJwt();
     }
 
 }

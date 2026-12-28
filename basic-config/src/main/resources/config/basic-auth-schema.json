@@ -25,7 +25,7 @@
     },
     "users" : {
       "type" : "object",
-      "description" : "usernames and passwords in a list, the password can be encrypted like user2 in test.\nAs we are supporting multiple users, so leave the passwords in this file with users.\nFor each user, you can specify a list of optional paths that this user is allowed to\naccess. A special user anonymous can be used to set the paths for client without an\nauthorization header. The paths are optional and used for proxy only to authorize.\n",
+      "description" : "List users and passwords, which may be encrypted. Configure paths for each user, including\nanonymous and bearer when enabled. Missing or empty paths grant no access. Blank entries are ignored.\nMatch whole segments. /orders covers /orders and /orders/1 but excludes /orders-admin.\nA trailing slash matches descendants only. Use / for all absolute paths.",
       "additionalProperties" : {
         "type" : "object",
         "properties" : {
@@ -39,7 +39,7 @@
           },
           "paths" : {
             "type" : "array",
-            "description" : "The different paths that will be valid for this UserAuth",
+            "description" : "Allowed whole path segments. A trailing slash matches descendants only. Blank entries are ignored. Missing or empty paths grant no access.",
             "items" : {
               "type" : "string"
             }

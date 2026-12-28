@@ -2,9 +2,9 @@
 # indicate if this handler is enabled. By default, it will be enabled if it is injected into the
 # request/response chain in the handler.yml configuration.
 enabled: ${unified-security.enabled:true}
-# Anonymous prefixes configuration. A list of request path prefixes. The anonymous prefixes will be checked
-# first, and if any path is matched, all other security checks will be bypassed, and the request goes to
-# the next handler in the chain. You can use json array or string separated by comma or YAML format.
+# Anonymous prefixes bypass authentication and match whole path segments. /health covers /health/live
+# but does not cover /healthcare. Empty entries are ignored. A trailing slash matches descendants.
+# pathPrefixAuths also matches whole segments in configuration order. Use a JSON array, comma-separated string or YAML list.
 anonymousPrefixes: ${unified-security.anonymousPrefixes:}
 # String format with comma separator
 # /v1/pets,/v1/cats,/v1/dogs
@@ -18,7 +18,7 @@ anonymousPrefixes: ${unified-security.anonymousPrefixes:}
 # [{"prefix":"/salesforce","basic":true,"jwt":true,"apikey":true,"jwkServiceIds":"com.networknt.petstore-1.0.0, com.networknt.market-1.0.0"},{"prefix":"/blackrock","basic":true,"jwt":true,"jwkServiceIds":["com.networknt.petstore-1.0.0","com.networknt.market-1.0.0"]}]
 # format with YAML for readability
 #    path prefix security configuration.
-#    - pathPrefix: /salesforce
+#    - prefix: /salesforce
 #      # indicate if the basic auth is enabled for this path prefix
 #      basic: true
 #      # indicate if the jwt token verification is enabled for this path prefix

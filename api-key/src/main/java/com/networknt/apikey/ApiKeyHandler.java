@@ -2,10 +2,13 @@ package com.networknt.apikey;
 
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.handler.RequestPathValidator;
 import com.networknt.utility.HashUtil;
+import com.networknt.utility.PathPolicy;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
+import io.undertow.util.AttachmentKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,6 +31,7 @@ public class ApiKeyHandler implements MiddlewareHandler {
     static final Logger logger = LoggerFactory.getLogger(ApiKeyHandler.class);
     static final String API_KEY_MISMATCH = "ERR10075";
 
+    private static final AttachmentKey<Boolean> REQUIRED = AttachmentKey.create(Boolean.class);
     private volatile HttpHandler next;
     private volatile String configName = ApiKeyConfig.CONFIG_NAME;
 
@@ -68,6 +72,11 @@ public class ApiKeyHandler implements MiddlewareHandler {
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
+        if (RequestPathValidator.hasDotSegment(exchange)) {
+            setExchangeStatus(exchange, RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
+            exchange.endExchange();
+            return;
+        }
         if(logger.isDebugEnabled()) logger.debug("ApiKeyHandler.handleRequest starts.");
         String requestPath = exchange.getRequestPath();
         if(handleApiKey(exchange, requestPath)) {
@@ -77,16 +86,30 @@ public class ApiKeyHandler implements MiddlewareHandler {
         }
     }
 
+    /** Require a configured match for this call while preserving custom handleApiKey overrides. */
+    public boolean handleRequiredApiKey(HttpServerExchange exchange, String requestPath) {
+        Boolean previous = exchange.putAttachment(REQUIRED, Boolean.TRUE);
+        try {
+            return handleApiKey(exchange, requestPath);
+        } finally {
+            if (previous == null) exchange.removeAttachment(REQUIRED);
+            else exchange.putAttachment(REQUIRED, previous);
+        }
+    }
+
     public boolean handleApiKey(HttpServerExchange exchange, String requestPath) {
         if(logger.isTraceEnabled()) logger.trace("requestPath = {}", requestPath);
         ApiKeyConfig config = ApiKeyConfig.load(configName);
         if (config.getPathPrefixAuths() != null) {
             boolean matched = false;
-            boolean found = false;
+            boolean protectedPath = false;
             // iterate all the ApiKey entries to find if any of them matches the request path.
             for(ApiKey apiKey: config.getPathPrefixAuths()) {
-                if(requestPath.startsWith(apiKey.getPathPrefix())) {
-                    found = true;
+                String prefix = apiKey.getPathPrefix();
+                // Keep legacy coverage for denial only. Otherwise standalone mode would
+                // pass previously protected sibling paths through without a key.
+                if (prefix != null && requestPath.startsWith(prefix)) protectedPath = true;
+                if (PathPolicy.matchesPathPrefix(requestPath, prefix)) {
                     // found the matched prefix, validate the apiKey by getting the header and compare.
                     String k = exchange.getRequestHeaders().getFirst(apiKey.getHeaderName());
                     if(config.hashEnabled) {
@@ -113,9 +136,8 @@ public class ApiKeyHandler implements MiddlewareHandler {
                     }
                 }
             }
-            if(!found) {
-                // the request path is no in the configuration, consider pass and go to the next handler.
-                return true;
+            if (!protectedPath) {
+                return allowUnconfiguredPath(exchange, requestPath);
             }
             if(!matched) {
                 // at this moment, if not matched, then return an error message.
@@ -125,7 +147,14 @@ public class ApiKeyHandler implements MiddlewareHandler {
                 exchange.endExchange();
                 return false;
             }
+            return true;
         }
-        return true;
+        return allowUnconfiguredPath(exchange, requestPath);
+    }
+
+    private boolean allowUnconfiguredPath(HttpServerExchange exchange, String requestPath) {
+        if (!Boolean.TRUE.equals(exchange.getAttachment(REQUIRED))) return true;
+        logger.error("Unified security requires an API key but no apikey.yml entry covers path {}", requestPath);
+        return false;
     }
 }

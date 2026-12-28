@@ -1,6 +1,7 @@
 package com.networknt.security;
 
 import tools.jackson.core.type.TypeReference;
+import com.networknt.utility.PathPolicy;
 import com.networknt.config.Config;
 import com.networknt.config.ConfigException;
 import com.networknt.config.schema.ArrayField;
@@ -52,9 +53,9 @@ public class UnifiedSecurityConfig {
             configFieldName = ANONYMOUS_PREFIXES,
             externalizedKeyName = ANONYMOUS_PREFIXES,
             items = String.class,
-            description = "Anonymous prefixes configuration. A list of request path prefixes. The anonymous prefixes will be checked\n" +
-                          "first, and if any path is matched, all other security checks will be bypassed, and the request goes to\n" +
-                          "the next handler in the chain. You can use json array or string separated by comma or YAML format."
+            description = "Anonymous prefixes bypass authentication and match whole path segments. /health covers /health/live\n" +
+                          "but does not cover /healthcare. Empty entries are ignored. A trailing slash matches descendants.\n" +
+                          "pathPrefixAuths also matches whole segments in configuration order. Use a JSON array, comma-separated string or YAML list."
     )
     List<String> anonymousPrefixes;
 
@@ -75,7 +76,7 @@ public class UnifiedSecurityConfig {
                     "[{\"prefix\":\"/salesforce\",\"basic\":true,\"jwt\":true,\"apikey\":true,\"jwkServiceIds\":\"com.networknt.petstore-1.0.0, com.networknt.market-1.0.0\"},{\"prefix\":\"/blackrock\",\"basic\":true,\"jwt\":true,\"jwkServiceIds\":[\"com.networknt.petstore-1.0.0\",\"com.networknt.market-1.0.0\"]}]\n" +
                     "format with YAML for readability\n" +
                     "   path prefix security configuration.\n" +
-                    "   - pathPrefix: /salesforce\n" +
+                    "   - prefix: /salesforce\n" +
                     "     # indicate if the basic auth is enabled for this path prefix\n" +
                     "     basic: true\n" +
                     "     # indicate if the jwt token verification is enabled for this path prefix\n" +
@@ -148,6 +149,30 @@ public class UnifiedSecurityConfig {
 
     public void setEnabled(boolean enabled) {
         this.enabled = enabled;
+    }
+
+    /** Anonymous prefixes match whole path segments. A trailing slash already supplies the boundary. */
+    public boolean isAnonymousPath(String path) {
+        if (anonymousPrefixes == null) return false;
+        for (String prefix : anonymousPrefixes) {
+            if (matchesPathPrefix(path, prefix)) return true;
+        }
+        return false;
+    }
+
+    /** Match an exact path or a descendant, preserving the boundary supplied by a trailing slash. */
+    public static boolean matchesPathPrefix(String path, String prefix) {
+        return PathPolicy.matchesPathPrefix(path, prefix);
+    }
+
+    /** Anonymous and HMAC paths must be disjoint regardless of which prefix is more specific. */
+    public void validateAnonymousOverlap(String protectedPrefix, String rulePath) {
+        if (anonymousPrefixes == null) return;
+        for (String anonymous : anonymousPrefixes) {
+            if (matchesPathPrefix(anonymous, protectedPrefix) || matchesPathPrefix(protectedPrefix, anonymous)) {
+                throw new ConfigException(rulePath + " overlaps anonymous prefix " + anonymous + '.');
+            }
+        }
     }
 
     public List<String> getAnonymousPrefixes() {
@@ -228,13 +253,14 @@ public class UnifiedSecurityConfig {
                 if(logger.isTraceEnabled()) logger.trace("pathPrefixAuth s = " + s);
                 if(s.startsWith("[")) {
                     // json format
+                    List<Map<String, Object>> values;
                     try {
-                        List<Map<String, Object>> values = Config.getInstance().getMapper().readValue(s, new TypeReference<>() {});
-                        pathPrefixAuths = populatePathPrefixAuths(values);
+                        values = Config.getInstance().getMapper().readValue(s, new TypeReference<>() {});
                     } catch (Exception e) {
                         logger.error("could not parse the pathPrefixAuths json with a list of string and object.", e);
                         throw new ConfigException("could not parse the pathPrefixAuths json with a list of string and object.");
                     }
+                    pathPrefixAuths = populatePathPrefixAuths(values);
                 } else {
                     throw new ConfigException("pathPrefixAuths must be a list of string object map.");
                 }
@@ -247,11 +273,37 @@ public class UnifiedSecurityConfig {
         }
     }
 
+    private static List<String> parseServiceIds(Object setting, String name) {
+        if (setting instanceof String text) {
+            String ids = text.trim();
+            try {
+                setting = ids.startsWith("[")
+                        ? Config.getInstance().getMapper().readValue(ids, new TypeReference<List<String>>() {})
+                        : Arrays.asList(ids.split(","));
+            } catch (Exception _) {
+                throw new ConfigException("Could not parse " + name + " as a list of strings.");
+            }
+        }
+        if (setting instanceof List<?> ids && ids.stream().allMatch(String.class::isInstance)) {
+            return ids.stream().map(String.class::cast).map(String::trim).filter(id -> !id.isEmpty()).toList();
+        }
+        throw new ConfigException(name + " must be a list of strings.");
+    }
+
     public static List<UnifiedPathPrefixAuth> populatePathPrefixAuths(List<Map<String, Object>> values) {
         List<UnifiedPathPrefixAuth> pathPrefixAuths = new ArrayList<>();
-        for(Map<String, Object> value: values) {
+        for (int index = 0; index < values.size(); index++) {
+            Map<String, Object> value = values.get(index);
+            if (value == null || !(value.get(PREFIX) instanceof String prefix)) {
+                String hint = value != null && value.containsKey("pathPrefix") ? " Use 'prefix' instead of 'pathPrefix'." : "";
+                throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "].prefix is required and must be a string." + hint);
+            }
+            if (prefix.isBlank()) {
+                logger.warn("Ignoring blank pathPrefixAuths[{}].prefix", index);
+                continue;
+            }
             UnifiedPathPrefixAuth unifiedPathPrefixAuth = new UnifiedPathPrefixAuth();
-            unifiedPathPrefixAuth.setPrefix((String)value.get(PREFIX));
+            unifiedPathPrefixAuth.setPrefix(prefix);
             unifiedPathPrefixAuth.setBasic(value.get(BASIC) == null ? false : (Boolean)value.get(BASIC));
             unifiedPathPrefixAuth.setJwt(value.get(JWT) == null ? false : (Boolean)value.get(JWT));
             unifiedPathPrefixAuth.setSjwt(value.get(SJWT) == null ? false : (Boolean)value.get(SJWT));
@@ -261,62 +313,14 @@ public class UnifiedSecurityConfig {
             if (hmacProfile != null && !(hmacProfile instanceof String))
                 throw new ConfigException(HMAC_PROFILE + " must be a string value.");
             unifiedPathPrefixAuth.setHmacProfile((String) hmacProfile);
-            Object jwkIds = value.get(JWK_SERVICE_IDS);
-            if(jwkIds instanceof String) {
-                String s = (String)value.get(JWK_SERVICE_IDS);
-                if(s.startsWith("[")) {
-                    // json format
-                    try {
-                        unifiedPathPrefixAuth.setJwkServiceIds(Config.getInstance().getMapper().readValue(s, new TypeReference<List<String>>() {}));
-                    } catch (Exception e) {
-                        logger.error("could not parse the jwkServiceIds json with a list of strings.", e);
-                        throw new ConfigException("could not parse the jwkServiceIds json with a list of strings.");
-                    }
-                } else {
-                    // comma separated
-                    unifiedPathPrefixAuth.setJwkServiceIds(Arrays.asList(s.split("\\s*,\\s*")));
-                }
-            } else if(jwkIds instanceof List ) {
-                // it must be a json array.
-                unifiedPathPrefixAuth.setJwkServiceIds((List)jwkIds);
+            if (value.get(JWK_SERVICE_IDS) != null) {
+                unifiedPathPrefixAuth.setJwkServiceIds(parseServiceIds(value.get(JWK_SERVICE_IDS), JWK_SERVICE_IDS));
             }
-            Object sjwkIds = value.get(SJWK_SERVICE_IDS);
-            if(sjwkIds instanceof String) {
-                String s = (String)value.get(SJWK_SERVICE_IDS);
-                if(s.startsWith("[")) {
-                    // json format
-                    try {
-                        unifiedPathPrefixAuth.setSjwkServiceIds(Config.getInstance().getMapper().readValue(s, new TypeReference<List<String>>() {}));
-                    } catch (Exception e) {
-                        logger.error("could not parse the sjwkServiceIds json with a list of strings.", e);
-                        throw new ConfigException("could not parse the sjwkServiceIds json with a list of strings.");
-                    }
-                } else {
-                    // comma separated
-                    unifiedPathPrefixAuth.setSjwkServiceIds(Arrays.asList(s.split("\\s*,\\s*")));
-                }
-            } else if(jwkIds instanceof List ) {
-                // it must be a json array.
-                unifiedPathPrefixAuth.setSjwkServiceIds((List)sjwkIds);
+            if (value.get(SJWK_SERVICE_IDS) != null) {
+                unifiedPathPrefixAuth.setSjwkServiceIds(parseServiceIds(value.get(SJWK_SERVICE_IDS), SJWK_SERVICE_IDS));
             }
-            Object swtIds = value.get(SWT_SERVICE_IDS);
-            if(swtIds instanceof String) {
-                String s = (String)value.get(SWT_SERVICE_IDS);
-                if(s.startsWith("[")) {
-                    // json format
-                    try {
-                        unifiedPathPrefixAuth.setSwtServiceIds(Config.getInstance().getMapper().readValue(s, new TypeReference<List<String>>() {}));
-                    } catch (Exception e) {
-                        logger.error("could not parse the swtServiceIds json with a list of strings.", e);
-                        throw new ConfigException("could not parse the swtServiceIds json with a list of strings.");
-                    }
-                } else {
-                    // comma separated
-                    unifiedPathPrefixAuth.setSwtServiceIds(Arrays.asList(s.split("\\s*,\\s*")));
-                }
-            } else if(swtIds instanceof List ) {
-                // it must be a json array.
-                unifiedPathPrefixAuth.setSwtServiceIds((List)swtIds);
+            if (value.get(SWT_SERVICE_IDS) != null) {
+                unifiedPathPrefixAuth.setSwtServiceIds(parseServiceIds(value.get(SWT_SERVICE_IDS), SWT_SERVICE_IDS));
             }
             pathPrefixAuths.add(unifiedPathPrefixAuth);
         }
@@ -346,17 +350,11 @@ public class UnifiedSecurityConfig {
 
             for (int earlier = 0; earlier < index; earlier++) {
                 String earlierPrefix = pathPrefixAuths.get(earlier).getPrefix();
-                if (earlierPrefix != null && (rule.getPrefix().startsWith(earlierPrefix)
-                        || earlierPrefix.startsWith(rule.getPrefix())))
+                if (matchesPathPrefix(rule.getPrefix(), earlierPrefix)
+                        || matchesPathPrefix(earlierPrefix, rule.getPrefix()))
                     throw new ConfigException(path + " is shadowed by earlier prefix " + earlierPrefix + '.');
             }
-            if (anonymousPrefixes != null) {
-                for (String anonymous : anonymousPrefixes) {
-                    if (anonymous != null && (rule.getPrefix().startsWith(anonymous)
-                            || anonymous.startsWith(rule.getPrefix())))
-                        throw new ConfigException(path + " overlaps anonymous prefix " + anonymous + '.');
-                }
-            }
+            validateAnonymousOverlap(rule.getPrefix(), path);
         }
     }
 }

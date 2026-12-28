@@ -1,147 +1,117 @@
 package com.networknt.security;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
+import com.networknt.client.ClientConfig;
 import com.networknt.config.Config;
-import io.undertow.Undertow;
-import io.undertow.UndertowOptions;
-import io.undertow.server.handlers.PathHandler;
-import io.undertow.util.Headers;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
+import com.sun.net.httpserver.HttpServer;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.slf4j.Logger;
+import org.junit.jupiter.api.parallel.Isolated;
 import org.slf4j.LoggerFactory;
 
-import javax.net.ssl.SSLContext;
-import java.io.File;
-import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.security.cert.X509Certificate;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.*;
+
+@Isolated
 class JwtVerifierObservabilityTest extends JwtVerifierJwkBase {
-    private static final Logger logger = LoggerFactory.getLogger(JwtVerifierObservabilityTest.class);
+    private final Config cache = Config.getInstance();
+    // Load client.yml by name. ClientConfig.get() keeps using the last file name an earlier test asked for.
+    private final Map<String, Object> originalClient = ClientConfig.get(ClientConfig.CONFIG_NAME).getMappedConfig();
+    private final Map<String, Object> originalSecurity = SecurityConfig.load().getMappedConfig();
+    private final SecurityConfig oldConfig = JwtVerifier.config;
+    private final Map<String, X509Certificate> oldCertificates = JwtVerifier.certMap;
+    private final List<String> oldFingerprints = JwtVerifier.fingerPrints;
+    private final Logger verifierLogger = (Logger) LoggerFactory.getLogger(JwtVerifier.class);
+    private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
+    private final AtomicInteger calls = new AtomicInteger();
+    private HttpServer server;
 
-    private static Undertow server = null;
-
-    @BeforeAll
-    static void beforeClass() throws IOException {
-        SSLContext sslContext = createSSLContext(loadKeyStore("server.keystore"), loadKeyStore("server.truststore"), false);
-        Undertow.Builder builder = Undertow.builder();
-        builder.addHttpsListener(7775, "localhost", sslContext);
-        builder.setServerOption(UndertowOptions.ENABLE_HTTP2, true);
-        server = builder
-                .setHandler(new PathHandler()
-                        .addExactPath("/oauth2/key-error", exchange -> {
-                            exchange.setStatusCode(500);
-                            exchange.getResponseHeaders().put(Headers.CONTENT_TYPE, "text/plain");
-                            exchange.getResponseSender().send("Internal Server Error Body");
-                        })
-                        .addExactPath("/oauth2/key-malformed", exchange -> {
-                            exchange.setStatusCode(200);
-                            exchange.getResponseHeaders().put(Headers.CONTENT_TYPE, "application/json");
-                            exchange.getResponseSender().send("not-a-json");
-                        }))
-                .build();
-        server.start();
+    @BeforeEach
+    void captureLogs() {
+        logs.start();
+        verifierLogger.addAppender(logs);
     }
 
-    @AfterAll
-    static void afterClass() {
-        if(server != null) server.stop();
-    }
-
-    private void setupConfigs(String keyUri) throws IOException {
-        // client.yml
-        Map<String, Object> clientMap = new HashMap<>();
-        Map<String, Object> oauthMap = new HashMap<>();
-        Map<String, Object> tokenMap = new HashMap<>();
-        Map<String, Object> keyMap = new HashMap<>();
-        keyMap.put("server_url", "https://localhost:7775");
-        keyMap.put("uri", keyUri);
-        keyMap.put("enableHttp2", true);
-        tokenMap.put("key", keyMap);
-        oauthMap.put("token", tokenMap);
-        clientMap.put("oauth", oauthMap);
-
-        Config.getInstance().getMapper().writeValue(new File("target/test-classes/client-obs.yml"), clientMap);
-
-        // security.yml
-        Map<String, Object> securityMap = new HashMap<>();
-        Map<String, Object> jwtMap = new HashMap<>();
-        jwtMap.put("keyResolver", "JsonWebKeySet");
-        securityMap.put("jwt", jwtMap);
-        securityMap.put("enableVerifyJwt", true);
-
-        Config.getInstance().getMapper().writeValue(new File("target/test-classes/security-obs.yml"), securityMap);
+    @AfterEach
+    void restore() {
+        verifierLogger.detachAppender(logs);
+        if (server != null) server.stop(0);
+        replace(ClientConfig.CONFIG_NAME, originalClient);
+        replace(SecurityConfig.CONFIG_NAME, originalSecurity);
+        JwtVerifier.config = oldConfig;
+        JwtVerifier.certMap = oldCertificates;
+        JwtVerifier.fingerPrints = oldFingerprints;
     }
 
     @Test
     void testHttpErrorLogging() throws Exception {
-        setupConfigs("/oauth2/key-error");
-
-        // We need to force JwtVerifier to use our configs.
-        // Since it calls ClientConfig.get() and SecurityConfig.load(),
-        // we use the load(String) methods.
-        SecurityConfig.load("security-obs");
-        // We also need to make sure ClientConfig.get() returns our config.
-        // This is tricky because JwtVerifier calls ClientConfig.get() internally.
-        // However, we can set the singleton instance if we have access.
-        // Or just use the fact that it will load "client.yml" if we name it so.
-
-        // Let's try naming them client.yml and security.yml in a custom folder?
-        // No, let's just use the load methods and hope for the best,
-        // OR better yet, just test the retrieveJwk logic if it's accessible or through verifyJwt.
-
-        // Actually, verifyJwt uses ClientConfig.get() internally.
-        // I'll just write to client.yml and security.yml in target/test-classes.
-        // But that might interfere with other tests if run in parallel.
-        // Since I'm running only this test, it's fine.
-
-        Config.getInstance().getMapper().writeValue(new File("target/test-classes/client.yml"), clientMapFor("/oauth2/key-error"));
-        Config.getInstance().getMapper().writeValue(new File("target/test-classes/security.yml"), securityMapFor());
-
-        JwtVerifier jwtVerifier = new JwtVerifier(SecurityConfig.load());
-        String jwt = getJwt(5, "some-kid");
-        try {
-            jwtVerifier.verifyJwt(jwt, true, true);
-        } catch (Exception e) {
-            logger.info("Caught expected exception: {}", e.getMessage());
-        }
+        assertKeyFailureIsLogged(500, "Internal Server Error Body");
     }
 
     @Test
     void testMalformedJwkLogging() throws Exception {
-        Config.getInstance().getMapper().writeValue(new File("target/test-classes/client.yml"), clientMapFor("/oauth2/key-malformed"));
-        Config.getInstance().getMapper().writeValue(new File("target/test-classes/security.yml"), securityMapFor());
+        assertKeyFailureIsLogged(200, "not-a-json");
+    }
 
-        JwtVerifier jwtVerifier = new JwtVerifier(SecurityConfig.load());
+    private void assertKeyFailureIsLogged(int status, String response) throws Exception {
+        startKeyServer(status, response);
+        var verifier = new JwtVerifier(configure());
+        verifier.cacheManager = null;
         String jwt = getJwt(5, "some-kid");
-        try {
-            jwtVerifier.verifyJwt(jwt, true, true);
-        } catch (Exception e) {
-            logger.info("Caught expected exception: {}", e.getMessage());
-        }
+
+        assertThrows(VerificationException.class, () -> verifier.verifyJwt(jwt, true, true));
+
+        assertEquals(1, calls.get());
+        List<String> errors = logs.list.stream().filter(event -> event.getLevel() == Level.ERROR)
+                .map(ILoggingEvent::getFormattedMessage).toList();
+        assertEquals(1, errors.size(), errors::toString);
+        String error = errors.get(0);
+        assertTrue(error.startsWith("Failed to refresh JWK set for service default"), error);
+        assertTrue(error.contains(JwtVerifier.GET_KEY_ERROR), error);
+        assertFalse(error.contains(response), error);
     }
 
-    private Map<String, Object> clientMapFor(String keyUri) {
-        Map<String, Object> clientMap = new HashMap<>();
-        Map<String, Object> oauthMap = new HashMap<>();
-        Map<String, Object> tokenMap = new HashMap<>();
-        Map<String, Object> keyMap = new HashMap<>();
-        keyMap.put("server_url", "https://localhost:7775");
-        keyMap.put("uri", keyUri);
-        keyMap.put("enableHttp2", true);
-        tokenMap.put("key", keyMap);
-        oauthMap.put("token", tokenMap);
-        clientMap.put("oauth", oauthMap);
-        return clientMap;
+    private void startKeyServer(int status, String response) throws Exception {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/keys", exchange -> {
+            try (exchange) {
+                calls.incrementAndGet();
+                byte[] body = response.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(status, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        server.start();
     }
 
-    private Map<String, Object> securityMapFor() {
-        Map<String, Object> securityMap = new HashMap<>();
-        Map<String, Object> jwtMap = new HashMap<>();
-        jwtMap.put("keyResolver", "JsonWebKeySet");
-        securityMap.put("jwt", jwtMap);
-        securityMap.put("enableVerifyJwt", true);
-        return securityMap;
+    // Use the config cache. Files written to target/test-classes would be loaded by the next test run.
+    private SecurityConfig configure() {
+        var client = new HashMap<>(originalClient);
+        client.put("oauth", Map.of("multipleAuthServers", false, "token", Map.of("key", Map.of(
+                "server_url", "http://127.0.0.1:" + server.getAddress().getPort(),
+                "uri", "/keys", "enableHttp2", false))));
+        replace(ClientConfig.CONFIG_NAME, client);
+
+        var security = new HashMap<>(originalSecurity);
+        security.put("bootstrapFromKeyService", false);
+        security.put("jwt", Map.of("keyResolver", JwtVerifier.JWT_KEY_RESOLVER_JWKS));
+        replace(SecurityConfig.CONFIG_NAME, security);
+        return SecurityConfig.load();
+    }
+
+    private void replace(String name, Map<String, Object> settings) {
+        cache.clearConfigCache(name);
+        cache.putInConfigCache(name, settings);
     }
 }

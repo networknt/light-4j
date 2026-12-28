@@ -125,7 +125,8 @@ public final class ClientConfig {
             valueType = String.class,
             description = "If you have multiple OAuth 2.0 providers and use path prefix to decide which OAuth 2.0 server\n" +
                     "to get the token or JWK. If two or more services have the same path, you must use serviceId in\n" +
-                    "the request header to use the serviceId to find the OAuth 2.0 provider configuration."
+                    "the request header to use the serviceId to find the OAuth 2.0 provider configuration.\n" +
+                    "JWT and SWT verification use the longest prefix that matches whole path segments, regardless of order."
     )
     @JsonProperty(ClientConfig.PATH_PREFIX_SERVICES)
     private Map<String, String> pathPrefixServices = null;
@@ -139,8 +140,6 @@ public final class ClientConfig {
     @JsonProperty(ClientConfig.REQUEST)
     private RequestConfig request = null;
 
-    private static String configName = ClientConfig.CONFIG_NAME;
-
     private static volatile ClientConfig instance;
 
     private ClientConfig() {
@@ -153,7 +152,6 @@ public final class ClientConfig {
      * @param configName String
      */
     private ClientConfig(String configName) {
-        this.configName = configName;
         mappedConfig = Config.getInstance().getJsonMapConfig(configName);
         if (mappedConfig != null) {
             setValues();
@@ -177,7 +175,7 @@ public final class ClientConfig {
     }
 
     public static ClientConfig get() {
-        return get(configName);
+        return get(CONFIG_NAME);
     }
 
     public static ClientConfig get(String configName) {
@@ -203,8 +201,7 @@ public final class ClientConfig {
                 return instance;
             }
         } else {
-            instance = new ClientConfig(configName);
-            return instance;
+            return new ClientConfig(configName);
         }
     }
 

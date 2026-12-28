@@ -107,7 +107,10 @@ public class UnifiedPathPrefixAuth {
     }
 
     public void setSwtServiceIds(List<String> swtServiceIds) {
-        this.swtServiceIds = swtServiceIds;
+        this.swtServiceIds = swtServiceIds == null ? null : swtServiceIds.stream()
+                .filter(id -> id != null && !id.isBlank())
+                .map(String::strip)
+                .toList();
     }
 
     public List<String> getSjwkServiceIds() {

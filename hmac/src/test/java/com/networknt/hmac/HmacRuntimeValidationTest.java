@@ -50,6 +50,39 @@ class HmacRuntimeValidationTest {
     }
 
     @Test
+    void rejectsRealOverlapsInBothDirectionsIncludingTrailingSlashes() {
+        for (String parent : List.of("/webhook", "/webhook/")) {
+            String child = "/webhook/github";
+            for (String protectedPath : List.of(parent, child)) {
+                String other = protectedPath.equals(parent) ? child : parent;
+                Map<String, Object> hmac = Map.of("prefix", protectedPath, "hmacProfile", "github");
+                Map<String, Object> earlier = Map.of("prefix", other, "jwt", true);
+                Assertions.assertThrows(ConfigException.class,
+                        () -> unified("shadow", List.of(earlier, hmac), List.of()));
+                Assertions.assertThrows(ConfigException.class,
+                        () -> unified("anonymous", List.of(hmac), List.of(other)));
+                var config = unified("separate", List.of(hmac), List.of("/webhook-ci"));
+                Assertions.assertNotNull(runtime("runtime-siblings", config));
+                config.setAnonymousPrefixes(List.of(other));
+                Assertions.assertThrows(ConfigException.class, () -> runtime("runtime-anonymous", config));
+                config.setAnonymousPrefixes(List.of());
+                config.setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(earlier, hmac)));
+                Assertions.assertThrows(ConfigException.class, () -> runtime("runtime-shadow", config));
+            }
+        }
+    }
+
+    @Test
+    void acceptsDistinctHmacSegmentsInEitherOrder() {
+        Map<String, Object> main = Map.of("prefix", "/webhook", "hmacProfile", "github");
+        Map<String, Object> ci = Map.of("prefix", "/webhook-ci", "hmacProfile", "github");
+        for (var rules : List.of(List.of(main, ci), List.of(ci, main))) {
+            UnifiedSecurityConfig config = unified("unified-siblings", rules, List.of());
+            Assertions.assertNotNull(runtime("hmac-siblings", config));
+        }
+    }
+
+    @Test
     void acceptsHmacOnlyHmacJwtAndHmacApiKeyRules() {
         Assertions.assertNotNull(compile("only", rule(false, false, false, false, false)));
         Assertions.assertNotNull(compile("jwt", rule(true, false, false, false, false)));
@@ -77,11 +110,17 @@ class HmacRuntimeValidationTest {
         Map<String, Object> hmac = rule(false, false, false, false, false);
         Assertions.assertThrows(ConfigException.class,
                 () -> unified("unified-shadowed",
-                        List.of(Map.of("prefix", "/github"), hmac), List.of()));
+                        List.of(Map.of("prefix", "/"), hmac), List.of()));
 
-        Assertions.assertThrows(ConfigException.class,
-                () -> unified("unified-anonymous",
-                        List.of(hmac), List.of("/github")));
+        // /github is anonymous but /github-webhook is a distinct segment.
+        UnifiedSecurityConfig separate = unified("unified-separate", List.of(hmac), List.of("/github"));
+        Assertions.assertNotNull(runtime("hmac-separate", separate));
+        for (String prefix : List.of("/", "/github-webhook", "/github-webhook/events")) {
+            Assertions.assertThrows(ConfigException.class,
+                    () -> unified("unified-anonymous", List.of(hmac), List.of(prefix)));
+            separate.setAnonymousPrefixes(List.of(prefix));
+            Assertions.assertThrows(ConfigException.class, () -> runtime("hmac-overlap", separate));
+        }
 
         UnifiedSecurityConfig mutated = unified("unified-mutated-shadow",
                 List.of(hmac), List.of());

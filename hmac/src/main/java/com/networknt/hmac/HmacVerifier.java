@@ -104,7 +104,7 @@ public final class HmacVerifier {
         if (config.getPathPrefixAuths() == null)
             return null;
         for (UnifiedPathPrefixAuth rule : config.getPathPrefixAuths()) {
-            if (rule.getPrefix() != null && requestPath.startsWith(rule.getPrefix()))
+            if (UnifiedSecurityConfig.matchesPathPrefix(requestPath, rule.getPrefix()))
                 return rule;
         }
         return null;

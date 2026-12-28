@@ -1,5 +1,76 @@
 # Change Log
 
+## Unreleased
+
+### Added
+
+- Set `server.readTimeout` in values.yml to a positive socket read timeout in milliseconds (for example, `5000`). Restart the server to apply it to HTTP and HTTPS listeners. Omitted or nonpositive values preserve the transport default. This limits read inactivity, including stalled uploads. A timeout can close the connection before a response is sent. With HTTP/2 this covers the whole connection, including time spent waiting for a response. **Before enabling**, choose a timeout longer than the slowest response, the longest streaming gap and the expected idle time of pooled connections. Leave it unset if those intervals are unbounded.
+
+### Fixed
+
+- Apply `server.shutdownTimeout` before building Undertow so configured executor shutdown limits take effect. Review existing values before upgrading.
+
+- API keys now authorize exact path segments and descendants. Standalone mode denies partial matches unless another matching entry grants access. Unrelated paths retain their previous behavior. Missing, blank or relative `pathPrefix` values now prevent loading. Every prefix must start with `/`. **Before upgrading**, use `/` for all absolute paths and configure separate keys for sibling routes that need access. For example, configure `/orders-admin` separately from `/orders`.
+
+- Standalone JWT and SWT handlers now reject dot segments in the request path or URI with HTTP 400 (`ERR10099`) before applying authentication skip rules, matching unified security. **Before upgrading**, update clients and proxies to send paths without `.` or `..` segments, including encoded forms and segments with path parameters. Names such as `/.well-known` and `/file.txt` remain valid. If you override `status.yml`, add `ERR10099` for the specific error response. Older catalogs fall back to `ERR10042` (HTTP 400). See [#2972](https://github.com/networknt/light-4j/issues/2972).
+
+- Basic authentication now matches anonymous, bearer and user paths on whole segments. Missing or empty path lists grant no access. MCP access-control skip rules match whole segments. Use `path@` for an exact tool or `path@method` for a case-insensitive method on that tool. Tool calls are denied if access control configuration fails to load. With access control enabled, only explicitly skipped tools can run without a rule executor. Omitted `enabled` and `defaultDeny` now default to true. The standard executor still requires all access rules to pass regardless of the legacy `accessRuleLogic` setting. Blank prefixes are ignored. **Before upgrading**, configure a rule executor or explicitly set `access-control.enabled: false` on gateways that intentionally omit access control. Add explicit entries for sibling names. For example, `/tools` covers `/tools` and `/tools/weather`, while `/tools/` covers descendants only. Use `/` for all slash-prefixed paths. See [#2986](https://github.com/networknt/light-4j/issues/2986) and [#2987](https://github.com/networknt/light-4j/issues/2987).
+
+- Standalone API key and Basic authentication handlers now reject dot segments in the request path or URI with HTTP 400 (`ERR10099`) before checking credentials or path rules. **Before upgrading**, remove dot segments from client and proxy paths and add `ERR10099` if you override `status.yml`. See [#2982](https://github.com/networknt/light-4j/issues/2982).
+
+- JWT and SWT now select the longest matching path prefix on a segment boundary. Blank prefixes are ignored. Use `/` for a catch-all. A blank service ID on the winning prefix fails lookup without falling back. Before upgrading, check overlapping `pathPrefixServices` entries and partial matches such as `/orders` for `/orders-admin`. Requests that relied on a partial match now fail with a server error unless another prefix matches, so add an entry for each of those paths. See [#2926](https://github.com/networknt/light-4j/issues/2926).
+
+- `PathTemplateMatcher.get()` now accepts paths with or without a leading slash. In `handler.yml`, a duplicate route starting with `/` now logs a startup warning and keeps the first chain. A duplicate without the leading slash still stops startup. See [#2890](https://github.com/networknt/light-4j/pull/2890).
+
+- Token exchange preserves path prefix order through Config Server JSON loading and config key injection. Blank default auth types are treated as unset, blank path mappings are skipped with a warning, and surrounding whitespace is trimmed. Auth type, request header and shared config environment variable lookups use locale-independent casing.
+  **Before upgrading**, review overlapping paths. The first configured match wins, so list the most specific path first.
+
+- SWT `skipPathPrefixes` and unified security `pathPrefixAuths`, including HMAC policies, now match whole path segments. The first matching policy still wins. **Before upgrading**, add explicit entries for paths that relied on partial matches, such as `/orders-admin` under `/orders`. Each `pathPrefixAuths` entry requires a `prefix` key. A missing key stops startup. Blank policy prefixes are ignored with a warning. Use `/` for a catch-all. See [#2973](https://github.com/networknt/light-4j/issues/2973).
+
+- Standalone JWT, SWT and unified security handlers stop the chain when verification has started a response, completed the exchange or set an HTTP error status. Rejected requests no longer proceed when the error response cannot be sent.
+
+- Service dictionary lookups and proxy, router and sidecar endpoint names now use locale-independent HTTP methods. Router method rewrites accept `OPTIONS` as a source or target, including lowercase `options` under a Turkish locale. See [#2896](https://github.com/networknt/light-4j/issues/2896).
+
+- Access-control rules (`req-acc`) in `rule.endpointRules` now match methods regardless of case, including MCP tool endpoints. Paths must still match in full, including case. An exact key wins, followed by the first configured key differing only in method case. See [#2948](https://github.com/networknt/light-4j/issues/2948).
+  **Before upgrading**, review previously skipped rules and duplicate method spellings. With `defaultDeny: false`, a matching rule can now deny a previously allowed request. With `defaultDeny: true`, a matching rule can now allow a previously denied request.
+
+- Loading a named configuration with `ClientConfig.get("name")` no longer changes the default returned by `ClientConfig.get()`. Keep the returned instance or move settings such as OAuth servers, TLS and timeouts to `client.yml`. See [#2939](https://github.com/networknt/light-4j/issues/2939).
+
+- HTTP methods in `rule.endpointRules` now match regardless of case for request and response transformers, response filters and MCP response filter lookups. Keys missing a method are logged and skipped. See [#2945](https://github.com/networknt/light-4j/issues/2945).
+  **Before upgrading**, check for duplicate keys differing only in method case and overlapping path prefixes. Previously skipped rules can now run. The first matching prefix wins, so listing `/v1@POST` before `/v1/pets@post` can prevent pet validation from running. List the most specific path first.
+
+- SWT verification now removes the configured client ID and secret headers after checking both tokens. Before upgrading, check whether downstream gateways rely on these headers. See [#2919](https://github.com/networknt/light-4j/issues/2919).
+
+- SWT introspection errors no longer expose bearer tokens, raw server responses or exception messages in logs or client responses. The error codes are unchanged. See [#2918](https://github.com/networknt/light-4j/issues/2918).
+
+- Cached JWT claims and JWKs are used only by the verifier and client configuration that stored them, so a reload of `security.yml` or `client.yml` verifies tokens again and fetches keys again. With multiple OAuth servers, cached claims are reused only for the same service ID list. Keys in the `jwt` and `jwk` caches have a new format. See [#2921](https://github.com/networknt/light-4j/issues/2921) and [#2933](https://github.com/networknt/light-4j/issues/2933).
+
+- With multiple OAuth servers, JWT and simple JWT verification validate every configured service ID before using cached claims or fetching keys. Empty service lists use the request path. YAML `sjwkServiceIds` lists work independently of `jwkServiceIds`. See [#2925](https://github.com/networknt/light-4j/issues/2925) and [#2927](https://github.com/networknt/light-4j/issues/2927).
+
+- With multiple OAuth servers, JWT claims are cached only when the policy specifies both a path prefix and a non-empty service ID list. Requests that select a server by path verify against that server on each request.
+- JWT verification shares on-demand JWK lookups per configured server and verifier for five seconds. After any failed refresh, the next lookup can retry after one second. The previous set remains usable for at most ten seconds from its successful fetch. Outages can delay discovery of rotated keys. Single-server configurations use the key ID alone for cache lookups even when a service list is supplied. Each key is cached only for its supplying service. Unknown JWK service IDs now raise a configuration error. See [http-client #75](https://github.com/networknt/http-client/issues/75).
+
+- SWT introspection now uses the request path for an empty service ID list and reports unknown service IDs instead of sending tokens to the default server. See [#2917](https://github.com/networknt/light-4j/issues/2917).
+
+- SWT introspection now applies client credentials from headers only to the current request. Concurrent and subsequent requests keep their own credentials. See [#2914](https://github.com/networknt/light-4j/issues/2914).
+
+- Unified security now applies reloaded JWT, simple JWT and SWT settings on the next request, including changes that enable or disable verification. Paths that skip authentication use the latest skip rules immediately. Key server outages still allow on-demand key retrieval. Protected JWT requests receive HTTP 503 during a rebuild or if verifier construction fails. After a failure the next request retries after 30 seconds, or sooner if the security configuration changes. See [#2902](https://github.com/networknt/light-4j/issues/2902).
+
+### Upgrading unified security
+
+- If you customize `status.yml`, replace the descriptions for `ERR10079`, `ERR10080` and `ERR10081` with the new text from the bundled file. These statuses no longer receive formatting arguments, so old `%s` placeholders appear literally. See [#2918](https://github.com/networknt/light-4j/issues/2918).
+
+- Check every entry in `swtServiceIds` against `client.yml` before upgrading. With multiple auth servers enabled, an unknown ID anywhere in the list prevents all introspection for that request, even if an earlier server would accept the token. Blank entries are ignored. If no IDs remain, the request uses `pathPrefixServices`. See [#2917](https://github.com/networknt/light-4j/issues/2917).
+
+- Anonymous prefixes now match whole path segments. `/health` allows `/health` and `/health/live`, but `/healthcare` needs its own rule. Blank settings and empty entries such as the first item in `,/health` no longer make every path anonymous. A trailing slash still matches descendants, and `/` still permits every path.
+- Each path that requires an API key through unified security needs a matching entry in `apikey.yml`. The standalone API key handler still skips unconfigured paths.
+- Unified security removes incoming headers named by `security.passThroughClaims` before authentication. Only verified claims with a value populate those headers. If multiple claims map to one header, a missing claim no longer erases a verified value. Check any downstream dependencies on client-supplied values before upgrading. See [#2901](https://github.com/networknt/light-4j/issues/2901).
+- Unified security now rejects request paths that contain a `.` or `..` segment with HTTP 400 (`ERR10099`), including encoded forms and segments with path parameters. Previously, such a path could match one rule at the gateway and reach a path with a different rule on the backend. Names that only contain dots, such as `/.well-known` and `/file.txt`, are not affected.
+
+Unified security now stops the handler chain after a wrong Basic password or API key. Previously, a business handler or proxy could still run after the authentication handler sent HTTP 401.
+
+Check each protected prefix in `unified-security.yml`. Register the required handlers in `handler.yml` and enable them in their own configurations. Unified security now rejects disallowed schemes, disabled handlers (`ERR10065`), and prefixes without an authentication method. Valid HMAC-only prefixes continue to work. Use `anonymousPrefixes` for intentionally public paths. See [#2898](https://github.com/networknt/light-4j/issues/2898).
+
 ## [2.4.1](https://github.com/networknt/light-4j/tree/2.4.1) (2026-10-11)
 
 **Commits:**

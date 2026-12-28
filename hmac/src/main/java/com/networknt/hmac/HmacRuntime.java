@@ -119,17 +119,11 @@ public final class HmacRuntime {
 
             for (int earlier = 0; earlier < index; earlier++) {
                 String earlierPrefix = rules.get(earlier).getPrefix();
-                if (earlierPrefix != null && (rule.getPrefix().startsWith(earlierPrefix)
-                        || earlierPrefix.startsWith(rule.getPrefix())))
+                if (UnifiedSecurityConfig.matchesPathPrefix(rule.getPrefix(), earlierPrefix)
+                        || UnifiedSecurityConfig.matchesPathPrefix(earlierPrefix, rule.getPrefix()))
                     throw new ConfigException(path + " is shadowed by earlier prefix " + earlierPrefix + '.');
             }
-            if (config.getAnonymousPrefixes() != null) {
-                for (String anonymous : config.getAnonymousPrefixes()) {
-                    if (anonymous != null && (rule.getPrefix().startsWith(anonymous)
-                            || anonymous.startsWith(rule.getPrefix())))
-                        throw new ConfigException(path + " overlaps anonymous prefix " + anonymous + '.');
-                }
-            }
+            config.validateAnonymousOverlap(rule.getPrefix(), path);
         }
     }
 

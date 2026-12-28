@@ -18,6 +18,13 @@ import static org.junit.jupiter.api.Assertions.*;
  *
  */
 public class ClientConfigTest {
+    @Test
+    void namedConfigDoesNotReplaceDefault() {
+        ClientConfig original = ClientConfig.get();
+        assertNotSame(original, ClientConfig.get("client-single"));
+        assertSame(original, ClientConfig.get());
+    }
+
 
     @Test
     @Disabled

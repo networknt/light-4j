@@ -1,0 +1,3 @@
+methodRewriteRules:
+  - /v1/address options GET
+  - /v2/address GET options

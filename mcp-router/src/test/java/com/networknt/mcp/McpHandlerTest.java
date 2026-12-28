@@ -5,6 +5,8 @@ import com.networknt.client.Http2Client;
 import com.networknt.client.simplepool.SimpleConnectionState;
 import com.networknt.config.Config;
 import com.networknt.exception.ClientException;
+import com.networknt.access.AccessControlConfig;
+import com.networknt.rule.MultiThreadRuleExecutor;
 import com.networknt.rule.Rule;
 import com.networknt.rule.RuleConstants;
 import com.networknt.rule.RuleEngine;
@@ -20,6 +22,13 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xnio.OptionMap;
@@ -77,6 +86,105 @@ public class McpHandlerTest {
                     })
                     .build();
             backendServer.start();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"/users/@me,/users/@me@call,true", "/users/@me,/users/@me/details@call,true",
+            "/users/@me,/users/@member@call,false", "/users/@me@CALL,/users/@me@call,true",
+            "/tools,/tools/weather@call,true", "/tools/,/tools/weather@call,true",
+            "/tools,/tools-admin@call,false", "getWeather@,getWeatherHistory@call,false", "/tools@call,/tools@read,false",
+            "/tools,/tools@other@call,false", "/,/tools@call,true"})
+    void toolPathsRespectSegmentsAndMethodSuffix(String prefix, String endpoint, boolean expected) {
+        Assertions.assertEquals(expected, McpHandler.matchesToolPrefix(endpoint, prefix));
+    }
+
+    @Test
+    void malformedAccessControlDeniesToolCall() throws Exception {
+        var config = com.networknt.config.Config.getInstance();
+        var saved = config.getJsonMapConfig(AccessControlConfig.CONFIG_NAME);
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            config.putInConfigCache(AccessControlConfig.CONFIG_NAME, Map.of("enabled", true, "skipPathPrefixes", "["));
+            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/mcp"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("""
+                            {"jsonrpc":"2.0","method":"tools/call","params":{"name":"weather","arguments":{}},"id":3}
+                            """))
+                    .build();
+            String body = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(body.contains("Access denied"), body);
+            Assertions.assertFalse(body.contains("temperature"), body);
+        } finally {
+            config.putInConfigCache(AccessControlConfig.CONFIG_NAME, saved);
+            AccessControlConfig.load();
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"getWea,false", "getWeather,true", "getWeather@call,true", "getWeather@,true", "getWeather@CALL,true", "getweather@call,false", "getWeather@ca,false", "'',false"})
+    void toolSkipRequiresWholeEndpoint(String prefix, boolean skip) throws Exception {
+        AccessControlConfig config = AccessControlConfig.load();
+        var original = config.getSkipPathPrefixes();
+        boolean enabled = config.isEnabled();
+        boolean deny = config.isDefaultDeny();
+        var executor = new MultiThreadRuleExecutor(Map.of(), new RuleEngine(Map.of(), null) {}) {};
+        executor.setEndpointRules(Map.of());
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            config.setEnabled(true);
+            config.setDefaultDeny(true);
+            config.setSkipPathPrefixes(List.of(prefix));
+            testRuleExecutor.accessExecutor = executor;
+            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/mcp"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("""
+                            {"jsonrpc":"2.0","method":"tools/call","params":{"name":"weather","arguments":{}},"id":3}
+                            """))
+                    .build();
+            String body = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(body.contains(skip ? "temperature" : "Access denied"), body);
+        } finally {
+            config.setSkipPathPrefixes(original);
+            testRuleExecutor.accessExecutor = null;
+            config.setDefaultDeny(deny);
+            config.setEnabled(enabled);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({"CALL,true", "call,true", "CaLl,true", "CALL,false", "call,false", "CaLl,false"})
+    void toolAccessUsesConfiguredRuleInsteadOfMissingRuleDefault(String method, boolean defaultDeny) throws Exception {
+        AccessControlConfig config = AccessControlConfig.load();
+        boolean enabled = config.isEnabled();
+        boolean originalDefault = config.isDefaultDeny();
+        var engine = new RuleEngine(Map.of(), null) {
+            @Override
+            public Map<String, Object> executeRule(String ruleId, Map<String, Object> input) {
+                return Map.of(RuleConstants.RESULT, "allow".equals(ruleId));
+            }
+        };
+        var executor = new MultiThreadRuleExecutor(Map.of(), engine) {};
+        // Choose the opposite of the missing-rule decision so a skipped rule fails the test.
+        executor.setEndpointRules(Map.of("getWeather@" + method,
+                Map.of("req-acc", List.of(defaultDeny ? "allow" : "deny"))));
+        try (HttpClient client = HttpClient.newHttpClient()) {
+            config.setEnabled(true);
+            config.setDefaultDeny(defaultDeny);
+            testRuleExecutor.accessExecutor = executor;
+            HttpRequest request = HttpRequest.newBuilder(URI.create("http://localhost:" + PORT + "/mcp"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("""
+                            {"jsonrpc":"2.0","method":"tools/call","params":{"name":"weather","arguments":{}},"id":3}
+                            """))
+                    .build();
+            String body = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(body.contains(defaultDeny ? "temperature" : "Access denied by access control rule"), body);
+        } finally {
+            testRuleExecutor.accessExecutor = null;
+            config.setDefaultDeny(originalDefault);
+            config.setEnabled(enabled);
         }
     }
 
@@ -420,8 +528,9 @@ public class McpHandlerTest {
         Assertions.assertTrue(exception.getMessage().contains("Cluster service is not available"));
     }
 
-    @Test
-    public void testToolCallResponseFilterForTextContent() throws Exception {
+    @ParameterizedTest
+    @ValueSource(strings = {"GET", "get", "GeT"})
+    public void testToolCallResponseFilterForTextContent(String method) throws Exception {
         McpTool tool = new McpTool() {
             @Override
             public String getName() { return "textFilterTool"; }
@@ -438,7 +547,7 @@ public class McpHandlerTest {
         };
         McpToolRegistry.registerTool(tool);
         testRuleExecutor.setEndpointRules(Map.of(
-                "/v1/accounts@get",
+                "/v1/accounts@" + method,
                 Map.of("res-fil", List.of("filterText"))));
 
         final Http2Client client = Http2Client.getInstance();
@@ -594,6 +703,7 @@ public class McpHandlerTest {
     }
 
     static class TestRuleExecutor implements RuleExecutor {
+        private volatile RuleExecutor accessExecutor;
         private Map<String, Object> endpointRules = new HashMap<>();
 
         @Override
@@ -618,6 +728,10 @@ public class McpHandlerTest {
 
         @Override
         public Map<String, Object> executeRules(String serviceEntry, String ruleType, Map<String, Object> objMap) {
+            RuleExecutor executor = accessExecutor;
+            if (executor != null) {
+                return executor.executeRules(serviceEntry, ruleType, objMap);
+            }
             Map<String, Object> result = new HashMap<>();
             result.put(RuleConstants.RESULT, true);
             return result;
@@ -645,6 +759,42 @@ public class McpHandlerTest {
 
         @Override
         public void setRules(Map<String, Rule> rules) {
+        }
+    }
+
+    @Test
+    void missingExecutorDeniesOnlyCallsThatRequireRules() throws Exception {
+        var config = AccessControlConfig.load();
+        boolean enabled = config.isEnabled();
+        var saved = config.getSkipPathPrefixes();
+        SingletonServiceFactory.setBean(RuleExecutor.class.getName(), null);
+        var isolated = Undertow.builder().addHttpListener(0, "localhost").setHandler(new McpHandler()).build();
+        try (var client = HttpClient.newHttpClient()) {
+            isolated.start();
+            int port = ((java.net.InetSocketAddress) isolated.getListenerInfo().get(0).getAddress()).getPort();
+            var request = HttpRequest.newBuilder(URI.create("http://localhost:" + port + "/mcp"))
+                    .timeout(Duration.ofSeconds(5))
+                    .header("Content-Type", "application/json")
+                    .POST(HttpRequest.BodyPublishers.ofString("""
+                            {"jsonrpc":"2.0","method":"tools/call","params":{"name":"weather","arguments":{}},"id":3}
+                            """))
+                    .build();
+            config.setEnabled(true);
+            config.setSkipPathPrefixes(List.of("getWea"));
+            var denied = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(denied.contains("-32001") && denied.contains("Access denied"), denied);
+            config.setSkipPathPrefixes(List.of("getWeather@CALL"));
+            var skipped = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(skipped.contains("temperature"), skipped);
+            config.setSkipPathPrefixes(List.of());
+            config.setEnabled(false);
+            var allowed = client.send(request, HttpResponse.BodyHandlers.ofString()).body();
+            Assertions.assertTrue(allowed.contains("temperature"), allowed);
+        } finally {
+            isolated.stop();
+            config.setSkipPathPrefixes(saved);
+            config.setEnabled(enabled);
+            SingletonServiceFactory.setBean(RuleExecutor.class.getName(), testRuleExecutor);
         }
     }
 }

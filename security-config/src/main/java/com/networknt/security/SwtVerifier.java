@@ -14,9 +14,9 @@ import com.networknt.status.Status;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.util.HashMap;
+import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
+import java.util.StringJoiner;
 
 /**
  * This is common part the simple web token verification class. It will be called by the UnifiedSecurityHandler
@@ -47,90 +47,62 @@ public class SwtVerifier extends TokenVerifier {
      * @return {@link Result} of {@link TokenInfo}.
      */
     public Result<TokenInfo> verifySwt(String swt, String requestPath, List<String> swtServiceIds, String clientId, String clientSecret) {
-        // based on the pathPrefix to find the serviceId, based on the serviceId to find the introspection configuration
-        return getTokenInfoForToken(swt, swtServiceIds != null ? swtServiceIds : requestPath, clientId, clientSecret);
-    }
-
-    /**
-     * Retrieve token info from an oauth server introspection endpoint with the swt. This method is used when a new swt
-     * is received. It will look up the key service by request path or serviceId  first.
-     *
-     * @param swt         String of simple web token
-     * @param requestPathOrSwtServiceIds String of request path or list of strings for swtServiceIds
-     * @return {@link Result} of {@link TokenInfo}.
-     */
-    @SuppressWarnings("unchecked")
-    private Result<TokenInfo> getTokenInfoForToken(String swt, Object requestPathOrSwtServiceIds, String clientId, String clientSecret) {
-        if (logger.isTraceEnabled()) {
-            logger.trace("swt = " + swt + requestPathOrSwtServiceIds instanceof String ? " requestPath = " + requestPathOrSwtServiceIds : " swtServiceIds = " + requestPathOrSwtServiceIds + " clientId = " + clientId + " clientSecret = " + clientSecret);
+        ClientConfig client = ClientConfig.get();
+        if (!client.getOAuth().isMultipleAuthServers()) {
+            return inspectToken(swt, new AuthServerConfig(), clientId, clientSecret);
         }
-        ClientConfig clientConfig = ClientConfig.get();
-        Result<TokenInfo> result = null;
-        AuthServerConfig authServerConfig;
-
-        if (requestPathOrSwtServiceIds != null && clientConfig.getOAuth().isMultipleAuthServers()) {
-            if(requestPathOrSwtServiceIds instanceof String) {
-                String requestPath = (String)requestPathOrSwtServiceIds;
-                Map<String, String> pathPrefixServices = clientConfig.getPathPrefixServices();
-                if (pathPrefixServices == null || pathPrefixServices.isEmpty()) {
-                    throw new ConfigException("pathPrefixServices property is missing or has an empty value in client.yml");
-                }
-                // lookup the serviceId based on the full path and the prefix mapping by iteration here.
-                String serviceId = null;
-                for (Map.Entry<String, String> entry : pathPrefixServices.entrySet()) {
-                    if (requestPath.startsWith(entry.getKey())) {
-                        serviceId = entry.getValue();
-                    }
-                }
-                if (serviceId == null) {
-                    throw new ConfigException("serviceId cannot be identified in client.yml with the requestPath = " + requestPath);
-                }
-                authServerConfig = getJwkConfig(clientConfig, serviceId);
-                // overwrite the clientId and clientSecret from the exchange headers.
-                if(authServerConfig != null && clientId != null && clientSecret != null) {
-                    authServerConfig.setClientId(clientId.toCharArray());
-                    authServerConfig.setClientSecret(clientSecret.toCharArray());
-                }
-                result = inspectToken(swt, authServerConfig);
-            } else if (requestPathOrSwtServiceIds instanceof List) {
-                // for this particular path prefix, there are two OAuth servers set up to inspect the token. Which one is success
-                // with active true will be used. Here we just return the one entry with active equal to true.
-                List<String> swtServiceIds = (List<String>)requestPathOrSwtServiceIds;
-                for(String serviceId: swtServiceIds) {
-                    authServerConfig = getJwkConfig(clientConfig, serviceId);
-                    // overwrite the clientId and clientSecret from the exchange headers.
-                    if(authServerConfig != null && clientId != null && clientSecret != null) {
-                        authServerConfig.setClientId(clientId.toCharArray());
-                        authServerConfig.setClientSecret(clientSecret.toCharArray());
-                    }
-                    result  = inspectToken(swt, authServerConfig);
-                    if(result.isSuccess()) {
-                        // find the first success, we need to break the loop.
-                        break;
-                    }
-                }
-                // at this moment, the last result will be return if all of them are failures.
-            } else {
-                throw new ConfigException("requestPathOrSwtServiceIds must be a string or a list of strings");
+        if (swtServiceIds == null || swtServiceIds.isEmpty()) {
+            if (requestPath == null) {
+                return inspectToken(swt, new AuthServerConfig(), clientId, clientSecret);
             }
-        } else {
-            // get the token introspection config from the key section in the client.yml token key, but overwrite the clientId and clientSecret.
-            authServerConfig = new AuthServerConfig();
-            if(clientId != null && clientSecret != null) {
-                authServerConfig.setClientId(clientId.toCharArray());
-                authServerConfig.setClientSecret(clientSecret.toCharArray());
-            }
-            result = inspectToken(swt, authServerConfig);
+            swtServiceIds = List.of(serviceForPath(client, requestPath));
         }
+
+        // Resolve the entire list before sending the token to any server.
+        List<AuthServerConfig> servers = new ArrayList<>(swtServiceIds.size());
+        for (String serviceId : swtServiceIds) {
+            AuthServerConfig server = getJwkConfig(client, serviceId);
+            if (server == null) {
+                throw new ConfigException("Unknown SWT service ID '" + serviceId + "' in client.yml serviceIdAuthServers");
+            }
+            servers.add(server);
+        }
+
+        var services = servers.iterator();
+        Result<TokenInfo> result;
+        do {
+            result = inspectToken(swt, services.next(), clientId, clientSecret);
+        } while (result.isFailure() && services.hasNext());
         return result;
     }
 
-    private Result<TokenInfo> inspectToken(String swt, AuthServerConfig authServerConfig) {
-        // get the token info with the swt token and config map.
-        if (logger.isTraceEnabled() && authServerConfig != null)
-            logger.trace("OAuth token info introspection config = {}", JsonMapper.toJson(authServerConfig));
-        // config is not null if isMultipleAuthServers is true. If it is null, then the key section is used from the client.yml
+    private static String safeOAuthError(String error) {
+        return switch (error) {
+            case "invalid_client", "invalid_request", "invalid_token", "unauthorized_client",
+                 "invalid_grant", "unsupported_grant_type", "invalid_scope", "insufficient_scope",
+                 "server_error", "temporarily_unavailable", "unsupported_token_type" -> error;
+            default -> "unrecognized error";
+        };
+    }
+
+    private static String exceptionTypes(Throwable error) {
+        StringJoiner types = new StringJoiner(" > ");
+        // Bound traversal even if an exception has a cyclic cause chain.
+        for (int depth = 0; error != null && depth < 8; depth++) {
+            types.add(error.getClass().getSimpleName());
+            error = error.getCause();
+        }
+        return types.toString();
+    }
+
+    private Result<TokenInfo> inspectToken(String swt, AuthServerConfig authServerConfig,
+                                           String clientId, String clientSecret) {
         TokenIntrospectionRequest introspectionRequest = new TokenIntrospectionRequest(swt, authServerConfig);
+        // The selected server may be shared by all requests. Override only this request's credentials.
+        if (clientId != null && clientSecret != null) {
+            introspectionRequest.setClientId(clientId);
+            introspectionRequest.setClientSecret(clientSecret);
+        }
 
         try {
             if (logger.isTraceEnabled())
@@ -139,26 +111,31 @@ public class SwtVerifier extends TokenVerifier {
             Result<String> result = OauthHelper.getIntrospection(swt, introspectionRequest);
 
             if (logger.isTraceEnabled())
-                logger.trace("Got token info response body {} from {}", result.getResult(), introspectionRequest.getServerUrl());
+                logger.trace("Received token introspection response from {}", introspectionRequest.getServerUrl());
             // only active is true will be converted to TokenInfo. Other responses will be converted to failure status.
             if(result.isFailure()) {
                 return Failure.of(result.getError());
             } else {
                 TokenInfo tokenInfo = JsonMapper.fromJson(result.getResult(), TokenInfo.class);
                 if(tokenInfo.getError() != null) {
-                    // error response from the introspection endpoint. .
-                    return Failure.of(new Status(TOKEN_INFO_ERROR, tokenInfo.getError(), tokenInfo.getErrorDescription()));
+                    // An endpoint can echo the submitted token in either error field.
+                    logger.error("Token introspection rejected by {}: {}", introspectionRequest.getServerUrl(),
+                            safeOAuthError(tokenInfo.getError()));
+                    return Failure.of(new Status(TOKEN_INFO_ERROR));
                 } else if(!tokenInfo.isActive()){
                     // token expired already.
-                    return Failure.of(new Status(INTROSPECTED_TOKEN_EXPIRED, swt));
+                    return Failure.of(new Status(INTROSPECTED_TOKEN_EXPIRED));
                 } else {
                     // token is active and need to return the token info.
                     return Success.of(tokenInfo);
                 }
             }
         } catch (Exception e) {
-            logger.error("Failed to get token info - {} - {}", new Status(OAUTH_INTROSPECTION_ERROR, introspectionRequest.getServerUrl(), swt), e.getMessage(), e);
-            return Failure.of(new Status(OAUTH_INTROSPECTION_ERROR, introspectionRequest.getServerUrl(), swt));
+            // Exception messages and causes can contain the raw response.
+            Status status = new Status(OAUTH_INTROSPECTION_ERROR);
+            logger.error("Failed to get token info from {}: {} ({})", introspectionRequest.getServerUrl(),
+                    status, exceptionTypes(e));
+            return Failure.of(status);
         }
     }
 

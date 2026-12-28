@@ -13,6 +13,9 @@ import io.undertow.util.Methods;
 import io.undertow.util.Headers;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.util.DefaultLocale;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
 
@@ -25,9 +28,11 @@ import static org.mockito.ArgumentMatchers.eq;
 
 class ResponseTransformerRuleTest {
 
-    @Test
-    void testResponseTransformSkipsRulesRemovedDuringReload() throws Exception {
-        String serviceEntry = "/v1/notifications@get";
+    @ParameterizedTest
+    @ValueSource(strings = {"OPTIONS", "options", "OpTiOnS"})
+    @DefaultLocale("tr-TR")
+    void testResponseTransformSkipsRulesRemovedDuringReload(String method) throws Exception {
+        String serviceEntry = "/v1/notifications@" + method;
         RuleExecutor originalExecutor = SingletonServiceFactory.getBean(RuleExecutor.class);
         RuleExecutor executor = Mockito.mock(RuleExecutor.class);
         Mockito.when(executor.getEndpointRules()).thenReturn(Map.of(serviceEntry,
@@ -39,7 +44,7 @@ class ResponseTransformerRuleTest {
         PooledByteBuffer buffer = pool.allocate();
         buffer.getBuffer().put("original".getBytes(StandardCharsets.UTF_8)).flip();
         HttpServerExchange exchange = new HttpServerExchange(null);
-        exchange.setRequestMethod(Methods.GET);
+        exchange.setRequestMethod(Methods.OPTIONS);
         exchange.setRequestURI("/v1/notifications");
         exchange.setRequestPath("/v1/notifications");
         exchange.getRequestHeaders().put(Headers.HOST, "localhost");
@@ -59,9 +64,11 @@ class ResponseTransformerRuleTest {
         }
     }
 
-    @Test
-    void testResponseFilterAcceptsRuleIdMapping() throws Exception {
-        String serviceEntry = "/v1/notifications@get";
+    @ParameterizedTest
+    @ValueSource(strings = {"OPTIONS", "options", "OpTiOnS"})
+    @DefaultLocale("tr-TR")
+    void testResponseFilterAcceptsRuleIdMapping(String method) throws Exception {
+        String serviceEntry = "/v1/notifications@" + method;
         RuleExecutor originalExecutor = SingletonServiceFactory.getBean(RuleExecutor.class);
         RuleExecutor executor = Mockito.mock(RuleExecutor.class);
         RuleEngine engine = Mockito.mock(RuleEngine.class);
@@ -75,7 +82,7 @@ class ResponseTransformerRuleTest {
         PooledByteBuffer buffer = pool.allocate();
         buffer.getBuffer().put("original".getBytes(StandardCharsets.UTF_8)).flip();
         HttpServerExchange exchange = new HttpServerExchange(null);
-        exchange.setRequestMethod(Methods.GET);
+        exchange.setRequestMethod(Methods.OPTIONS);
         exchange.setRequestURI("/v1/notifications");
         exchange.setRequestPath("/v1/notifications");
         exchange.getRequestHeaders().put(Headers.HOST, "localhost");
