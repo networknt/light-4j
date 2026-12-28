@@ -1,5 +1,7 @@
 package com.networknt.decrypt;
 
+import java.util.Locale;
+
 /**
  * This decryptor supports retrieving decrypted password of configuration files
  * from environment variables. If password cannot be found, a runtimeException
@@ -26,14 +28,14 @@ public class AutoAESSaltDecryptor extends AESSaltDecryptor {
         // Read the explicit light_4j_config_password system property first.
         String passwordStr = System.getProperty(LIGHT_4J_CONFIG_PASSWORD);
         if(passwordStr == null || passwordStr.isEmpty()) {
-            passwordStr = System.getProperty(LIGHT_4J_CONFIG_PASSWORD.toUpperCase());
+            passwordStr = System.getProperty(LIGHT_4J_CONFIG_PASSWORD.toUpperCase(Locale.ROOT));
         }
         // The environment variable name can be in lower or upper case to be suitable for all operating systems.
         if(passwordStr == null || passwordStr.isEmpty()) {
             passwordStr = System.getenv(LIGHT_4J_CONFIG_PASSWORD);
         }
         if(passwordStr == null || passwordStr.isEmpty()) {
-            passwordStr = System.getenv(LIGHT_4J_CONFIG_PASSWORD.toUpperCase());
+            passwordStr = System.getenv(LIGHT_4J_CONFIG_PASSWORD.toUpperCase(Locale.ROOT));
         }
         if (passwordStr == null || passwordStr.isEmpty()) {
             throw new IllegalStateException("No configuration master password supplied. Set light_4j_config_password explicitly.");
