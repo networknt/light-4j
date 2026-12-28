@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- Bootstrap configuration and decryptor password lookups use locale-independent uppercase names. See [#2970](https://github.com/networknt/light-4j/issues/2970).
+
 - Apply `server.shutdownTimeout` before building Undertow so configured executor shutdown limits take effect. Review existing values before upgrading.
 
 - API keys now authorize exact path segments and descendants. Standalone mode denies partial matches unless another matching entry grants access. Unrelated paths retain their previous behavior. Missing, blank or relative `pathPrefix` values now prevent loading. Every prefix must start with `/`. **Before upgrading**, use `/` for all absolute paths and configure separate keys for sibling routes that need access. For example, configure `/orders-admin` separately from `/orders`.
