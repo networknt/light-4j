@@ -93,11 +93,13 @@ class HmacRuntimeValidationTest {
     void reportsOriginalIndexAfterIgnoredBlankRule() {
         Map<String, Object> blank = Map.of("prefix", " ");
         var invalid = rule(false, false, true, false, false);
+        var invalidRules = List.of(blank, invalid);
+        List<String> anonymousPrefixes = List.of();
         var configError = Assertions.assertThrows(ConfigException.class,
-                () -> unified("invalid-index", List.of(blank, invalid), List.of()));
+                () -> unified("invalid-index", invalidRules, anonymousPrefixes));
         var unknown = rule(false, false, false, false, false);
         unknown.put("hmacProfile", "missing");
-        var config = unified("runtime-index", List.of(blank, unknown), List.of());
+        var config = unified("runtime-index", List.of(blank, unknown), anonymousPrefixes);
         var runtimeError = Assertions.assertThrows(ConfigException.class,
                 () -> runtime("missing-profile", config));
         Assertions.assertAll(
