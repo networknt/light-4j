@@ -32,6 +32,14 @@ import java.util.Map;
 public class StatusDefaultTest {
 
     @Test
+    public void unsupportedContentTypeReturns415() {
+        Status status = new Status("ERR11108", "text/plain");
+        Assertions.assertEquals(415, status.getStatusCode());
+        Assertions.assertEquals("CONTENT_TYPE_NOT_SUPPORTED", status.getMessage());
+        Assertions.assertEquals("Content-Type text/plain is not supported for this operation.", status.getDescription());
+    }
+
+    @Test
     public void testConstructor() {
         Status status = new Status("ERR10001");
         Assertions.assertEquals(401, status.getStatusCode());
