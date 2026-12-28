@@ -66,9 +66,9 @@ public class CentralizedManagement {
                     if (renamedKeys == null) {
                         renamedKeys = new HashMap<>();
                     }
-                    // Preserve the original string value for an injected key.
                     renamedKeys.put(fieldName, (String) injectedFieldName);
-                } else if (value instanceof String) {
+                }
+                if (value instanceof String) {
                     fields.put(fieldName, resolved);
                 }
             }
