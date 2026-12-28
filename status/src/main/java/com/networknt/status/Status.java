@@ -16,6 +16,7 @@
 
 package com.networknt.status;
 
+import tools.jackson.core.io.JsonStringEncoder;
 import tools.jackson.core.JacksonException;
 import com.networknt.config.Config;
 import com.networknt.service.SingletonServiceFactory;
@@ -95,7 +96,8 @@ public class Status {
         @SuppressWarnings("unchecked")
         Map<String, Object> map = (Map<String, Object>) config.get(code);
         if (map != null) {
-            this.statusCode = (Integer) map.get("statusCode");
+            Integer httpCode = (Integer) map.get("statusCode");
+            this.statusCode = httpCode == null ? 0 : httpCode;
             this.message = (String) map.get("message");
             this.description = (String) map.get("description");
             try {
@@ -118,23 +120,8 @@ public class Status {
      * @param metadata a map of metadata attributes
      */
     public Status(final String code, final Map<String, Object> metadata, final Object... args) {
-        this.code = code;
-        @SuppressWarnings("unchecked")
-        Map<String, Object> map = (Map<String, Object>) config.get(code);
-        if (map != null) {
-            this.statusCode = (Integer) map.get("statusCode");
-            this.message = (String) map.get("message");
-            this.description = (String) map.get("description");
-            this.metadata = metadata;
-            try {
-                this.description = this.description == null ? "" : format(this.description, args);
-            } catch (IllegalFormatException e) {
-//                logger.warn(format("Error formatting description of status %s", code), e);
-            }
-            if ((this.severity = (String) map.get("severity")) == null)
-                this.severity = defaultSeverity;
-
-        }
+        this(code, args);
+        this.metadata = metadata;
     }
 
     /**
@@ -358,28 +345,30 @@ public class Status {
     private String toStringConditionally(boolean showMessage, boolean showDescription, boolean showMetadata) {
 
         StringBuilder sb = new StringBuilder();
-        sb.append("{")
-                .append("\"statusCode\":" + getStatusCode())
-                .append(",\"code\":\"" + getCode());
+        sb.append("{\"statusCode\":").append(getStatusCode());
+        appendString(sb, "code", getCode());
         if (showMessage) {
-            sb.append("\",\"message\":\"" + getMessage());
+            appendString(sb, "message", getMessage());
         }
         if (showDescription) {
-            sb.append("\",\"description\":\"" + getDescription());
+            appendString(sb, "description", getDescription() == null ? "" : getDescription());
         }
         if (showMetadata && getMetadata() != null) {
             try {
-                sb.append("\",\"metadata\":" + Config.getInstance().getMapper().writeValueAsString(getMetadata()));
+                String json = Config.getInstance().getMapper().writeValueAsString(getMetadata());
+                sb.append(",\"metadata\":").append(json);
             } catch (JacksonException e) {
                 logger.error("cannot parse metadata for status:" + getStatusCode(), e);
             }
-            sb.append(",\"severity\":\"" + getSeverity());
-        } else {
-            sb.append("\",\"severity\":\"" + getSeverity());
         }
-        sb.append("\"}");
+        appendString(sb, "severity", getSeverity());
+        return sb.append('}').toString();
+    }
 
-        return sb.toString();
+    private static void appendString(StringBuilder sb, String field, String value) {
+        sb.append(",\"").append(field).append("\":\"");
+        JsonStringEncoder.getInstance().quoteAsString(String.valueOf(value), sb);
+        sb.append('"');
     }
 
     /**
