@@ -31,6 +31,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -103,7 +104,7 @@ class ServerReadTimeoutTest {
             int port = ((InetSocketAddress) server.getListenerInfo().get(0).getAddress()).getPort();
             var request = HttpRequest.newBuilder(URI.create("https://localhost:" + port + "/"))
                     .timeout(Duration.ofSeconds(10)).build();
-            for (var version : HttpClient.Version.values()) {
+            for (var version : List.of(HttpClient.Version.HTTP_1_1, HttpClient.Version.HTTP_2)) {
                 try (var client = HttpClient.newBuilder().sslContext(tls).version(version).build()) {
                     var response = client.send(request, HttpResponse.BodyHandlers.ofString());
                     assertEquals(version, response.version());
