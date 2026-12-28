@@ -63,11 +63,11 @@ public class TestCentralizedManagement {
     }
 
     @Test
-    void injectedKeyRetainsOriginalStringValue() {
+    void injectedKeyResolvesStringValue() {
         Map<String, Object> map = new LinkedHashMap<>();
         map.put("${TEST.path: /payments}", "${TEST.auth: basic}");
         CentralizedManagement.mergeMap(false, map);
-        Assertions.assertEquals("${TEST.auth: basic}", map.get("/payments"));
+        Assertions.assertEquals("basic", map.get("/payments"));
     }
 
     @Test

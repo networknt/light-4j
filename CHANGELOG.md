@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- Config injection now resolves placeholders in both the key and the value of the same map entry across all modules. Previously, renaming the key left the value as literal placeholder text. (#2969)
+
 - Bootstrap configuration and decryptor password lookups use locale-independent uppercase names. See [#2970](https://github.com/networknt/light-4j/issues/2970).
 
 - Apply `server.shutdownTimeout` before building Undertow so configured executor shutdown limits take effect. Review existing values before upgrading.
