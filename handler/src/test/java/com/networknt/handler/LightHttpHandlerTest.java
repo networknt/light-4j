@@ -16,18 +16,25 @@
 
 package com.networknt.handler;
 
+import com.networknt.config.Config;
 import com.networknt.service.SingletonServiceFactory;
 import com.networknt.status.Status;
 import com.networknt.status.StatusWrapper;
+import io.undertow.Undertow;
 import io.undertow.io.Sender;
 import io.undertow.server.HttpServerExchange;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.mockito.Mockito.*;
 
 class LightHttpHandlerTest {
@@ -73,9 +80,66 @@ class LightHttpHandlerTest {
     }
 
     @Test
-    void escapesBackslashesAndQuotesInDescription() {
-        handler.setExchangeStatus(exchange, new Status(400, "CUSTOM", "Bad request", "a\\b\"c"));
-        assertResponse(new Status(400, "CUSTOM", "Bad request", "a\\\\b\\\"c"));
+    void descriptionSurvivesJsonRoundTrip() throws Exception {
+        String description = "a\\b\"c\n\r\t\b\f" + (char) 1;
+        var status = new Status(400, "CUSTOM", "Bad request", description);
+        handler.setExchangeStatus(exchange, status);
+        var body = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(sender).send(body.capture());
+        var response = Config.getInstance().getMapper().readValue(body.getValue(), Map.class);
+        assertEquals(description, response.get("description"));
+        assertEquals(description, status.getDescription());
+    }
+
+    @Test
+    void stringOverloadsResolveBeforeDispatchingToOverride() {
+        LightHttpHandler custom = new LightHttpHandler() {
+            @Override
+            public void handleRequest(HttpServerExchange request) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void setExchangeStatus(HttpServerExchange request, Status status) {
+                assertEquals("ERR10042", status.getCode());
+                assertEquals(400, status.getStatusCode());
+                request.setStatusCode(status.getStatusCode());
+            }
+        };
+        custom.setExchangeStatus(exchange, MISSING);
+        assertEquals(400, exchange.getStatusCode());
+        exchange.setStatusCode(200);
+        custom.setExchangeStatus(exchange, MISSING, Map.of("id", 1));
+        assertEquals(400, exchange.getStatusCode());
+    }
+
+    @Test
+    void missingCodeRetainsConstructorMetadata() {
+        var metadata = Map.<String, Object>of("id", 1);
+        var missing = new Status(MISSING, metadata);
+        assertEquals(metadata, missing.getMetadata());
+        handler.setExchangeStatus(exchange, missing);
+        assertResponse(new Status("ERR10042", metadata, MISSING));
+    }
+
+    @Test
+    void incompleteCatalogEntryRetainsErrorDetails() {
+        var catalog = Status.getConfig();
+        String code = "ERR_NO_HTTP_CODE";
+        catalog.put(code, Map.of("message", "Failed", "description", "Reason", "severity", "WARN"));
+        try {
+            var status = LightHttpHandler.resolveStatus(code);
+            assertEquals(400, status.getStatusCode());
+            assertEquals("ERR10042", status.getCode());
+            assertEquals("Failed", status.getMessage());
+            assertEquals("Reason", status.getDescription());
+            assertEquals("WARN", status.getSeverity());
+            handler.setExchangeStatus(exchange, new Status(code, Map.of("id", 1)));
+            status.putMetadata("id", 1);
+            assertResponse(status);
+        } finally {
+            catalog.remove(code);
+        }
     }
 
     @Test
@@ -101,18 +165,33 @@ class LightHttpHandlerTest {
     }
 
     @Test
-    void wrapperReceivesFallbackAndControlsResponse() {
-        var missing = new Status(MISSING);
-        StatusWrapper wrapper = (status, request) -> {
-            assertSame(exchange, request);
-            assertEquals("ERR10042", status.getCode());
-            return new Status(502, "CUSTOM", "Custom error", null);
-        };
-        try (var services = mockStatic(SingletonServiceFactory.class)) {
-            services.when(() -> SingletonServiceFactory.getBean(StatusWrapper.class)).thenReturn(wrapper);
-            handler.setExchangeStatus(exchange, missing);
+    void wrapperCanMapOriginalCodeAndUnresolvedResultsFallBackOverHttp() throws Exception {
+        StatusWrapper wrapper = (status, request) -> MISSING.equals(status.getCode())
+                ? new Status(503, "CUSTOM", "Custom error", null) : new Status(MISSING);
+        var server = Undertow.builder().setIoThreads(1).addHttpListener(0, "127.0.0.1").setHandler(request -> {
+            // Mockito static mocks are scoped to the thread processing the request.
+            try (var services = mockStatic(SingletonServiceFactory.class)) {
+                services.when(() -> SingletonServiceFactory.getBean(StatusWrapper.class)).thenReturn(wrapper);
+                String code = "/mapped".equals(request.getRequestPath()) ? MISSING : "ERR10042";
+                handler.setExchangeStatus(request, new Status(code));
+            }
+        }).build();
+        server.start();
+        try (var client = HttpClient.newHttpClient()) {
+            int port = ((InetSocketAddress) server.getListenerInfo().get(0).getAddress()).getPort();
+            assertHttpResponse(client, port, "/mapped", new Status(503, "CUSTOM", "Custom error", ""));
+            assertHttpResponse(client, port, "/unresolved", new Status("ERR10042", MISSING));
+        } finally {
+            server.stop();
         }
-        assertResponse(new Status(502, "CUSTOM", "Custom error", ""));
+    }
+
+    private static void assertHttpResponse(HttpClient client, int port, String path, Status expected) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .timeout(Duration.ofSeconds(10)).build();
+        var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(expected.getStatusCode(), response.statusCode());
+        assertEquals(expected.toStringConditionally(), response.body());
     }
 
     @Test

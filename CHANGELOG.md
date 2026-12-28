@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- All `LightHttpHandler.setExchangeStatus` overloads now return `ERR10042` (HTTP 400 by default) for codes missing from `status.yml`. Explicit HTTP statuses are preserved even when the description is absent. **Before upgrading**, copy `ERR10095` (HMAC unavailable) and `ERR10100` (JWT verifier unavailable) from the bundled `status.yml` into custom catalogs so clients receive HTTP 503 for temporary failures. Include `ERR10099` for the specific ambiguous-path response and `ERR10042` to customize the fallback. See [#2985](https://github.com/networknt/light-4j/issues/2985).
+- Missing HTTP status codes now fall back to `ERR10042` (HTTP 400 by default). `LightHttpHandler` passes explicit `Status` objects to custom wrappers before applying the fallback. String overloads resolve missing codes before dispatch as before. Explicit HTTP statuses are preserved even without a description. **Before upgrading**, copy the following entries from the bundled `status.yml` into custom catalogs to preserve the intended responses. Include `ERR10093` (401, webhook authentication), `ERR10094` (415, webhook encoding), `ERR10095` (503, HMAC unavailable), `ERR10097` (500, request body changed), `ERR10098` (403, path denied), `ERR10099` (ambiguous path), and `ERR10100` (503, JWT verifier unavailable). Use `ERR10042` to customize the fallback. See [#2985](https://github.com/networknt/light-4j/issues/2985).
 
 - Config injection now resolves placeholders in both the key and the value of the same map entry across all modules. Previously, renaming the key left the value as literal placeholder text. (#2969)
 

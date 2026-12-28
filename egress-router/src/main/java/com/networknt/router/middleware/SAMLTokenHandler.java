@@ -21,6 +21,7 @@ import com.networknt.client.oauth.SAMLBearerRequest;
 import com.networknt.client.oauth.TokenResponse;
 import com.networknt.config.Config;
 import com.networknt.handler.Handler;
+import com.networknt.handler.LightHttpHandler;
 import com.networknt.handler.MiddlewareHandler;
 import com.networknt.monad.Failure;
 import com.networknt.monad.Result;
@@ -106,6 +107,7 @@ public class SAMLTokenHandler implements MiddlewareHandler {
     }
 
     public static void sendStatusToResponse(HttpServerExchange exchange, Status status) {
+        status = LightHttpHandler.withFallback(status);
         exchange.setStatusCode(status.getStatusCode());
         exchange.getResponseHeaders().put(Headers.CONTENT_TYPE, "application/json");
         exchange.getResponseSender().send(status.toString());

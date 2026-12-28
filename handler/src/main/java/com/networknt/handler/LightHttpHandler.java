@@ -62,7 +62,7 @@ public interface LightHttpHandler extends HttpHandler {
      * @param args     Arguments for formatting the error description.
      */
     default void setExchangeStatus(HttpServerExchange exchange, String code, final Object... args) {
-        setExchangeStatus(exchange, new Status(code, args));
+        setExchangeStatus(exchange, resolveStatus(code, args));
     }
 
     /**
@@ -74,7 +74,7 @@ public interface LightHttpHandler extends HttpHandler {
      * @param args     Arguments for formatting the error description.
      */
     default void setExchangeStatus(HttpServerExchange exchange, String code, Map<String, Object> metadata, final Object... args) {
-        var status = new Status(code, args);
+        var status = resolveStatus(code, args);
         status.setMetadata(metadata);
         setExchangeStatus(exchange, status);
     }
@@ -84,7 +84,8 @@ public interface LightHttpHandler extends HttpHandler {
         return withFallback(new Status(code, args));
     }
 
-    private static Status withFallback(Status status) {
+    /** Resolve a missing HTTP status after custom mapping, preserving supplied error details. */
+    static Status withFallback(Status status) {
         if (status.getStatusCode() != 0) return status;
 
         var fallback = new Status(ERROR_NOT_DEFINED, status.getCode());
@@ -93,13 +94,16 @@ public interface LightHttpHandler extends HttpHandler {
             fallback = new Status(400, ERROR_NOT_DEFINED, "ERROR_NOT_DEFINED",
                     "Error code " + status.getCode() + " is not defined in status.yml file");
         }
+        if (status.getMessage() != null && !status.getMessage().isEmpty()) fallback.setMessage(status.getMessage());
+        if (status.getDescription() != null && !status.getDescription().isEmpty()) fallback.setDescription(status.getDescription());
+        if (status.getSeverity() != null) fallback.setSeverity(status.getSeverity());
         fallback.setMetadata(status.getMetadata());
         return fallback;
     }
 
     /** Sends a standard error response with caller-controlled error logging. */
     default void setExchangeStatus(HttpServerExchange exchange, boolean logError, String code, Object... args) {
-        writeExchangeStatus(exchange, new Status(code, args), logError);
+        writeExchangeStatus(exchange, resolveStatus(code, args), logError);
     }
 
     /**
@@ -114,8 +118,6 @@ public interface LightHttpHandler extends HttpHandler {
     }
 
     private void writeExchangeStatus(HttpServerExchange ex, Status status, boolean logError) {
-        status = withFallback(status);
-
         // Wrap default status into custom status if the implementation of StatusWrapper was provided
         StatusWrapper statusWrapper;
 
@@ -126,11 +128,9 @@ public interface LightHttpHandler extends HttpHandler {
             statusWrapper = null;
         }
 
-        status = statusWrapper == null ? status : statusWrapper.wrap(status, ex);
+        status = withFallback(statusWrapper == null ? status : statusWrapper.wrap(status, ex));
         ex.setStatusCode(status.getStatusCode());
         ex.getResponseHeaders().put(Headers.CONTENT_TYPE, ContentType.APPLICATION_JSON.value());
-        String description = status.getDescription();
-        status.setDescription(description == null ? "" : description.replace("\\", "\\\\").replace("\"", "\\\""));
 
         var elements = Thread.currentThread().getStackTrace();
 
