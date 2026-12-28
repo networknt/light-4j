@@ -2,17 +2,21 @@ package com.networknt.db;
 
 import com.networknt.service.SingletonServiceFactory;
 import com.zaxxer.hikari.HikariDataSource;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
-
-import javax.sql.DataSource;
-import java.sql.Connection;
-import java.sql.SQLException;
+import org.junit.jupiter.api.util.DefaultLocale;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 public class DataSourceSettingTest {
+
+    @Test
+    @DefaultLocale("tr-TR")
+    public void testIdleTimeoutInTurkishLocale() {
+        try (HikariDataSource ds = new CustomMysqlDataSource("CustomMysqlDataSource").getDataSource()) {
+            assertEquals(50_000L, ds.getIdleTimeout());
+        }
+    }
 
     @Test
     public void testCustomMysqlDataSource() {
