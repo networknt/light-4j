@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- Config injection now resolves placeholders in both the key and the value of the same map entry across all modules. Previously, renaming the key left the value as literal placeholder text. (#2969)
+
 - Apply `server.shutdownTimeout` before building Undertow so configured executor shutdown limits take effect. Review existing values before upgrading.
 
 - API keys now authorize exact path segments and descendants. Standalone mode denies partial matches unless another matching entry grants access. Unrelated paths retain their previous behavior. Missing, blank or relative `pathPrefix` values now prevent loading. Every prefix must start with `/`. **Before upgrading**, use `/` for all absolute paths and configure separate keys for sibling routes that need access. For example, configure `/orders-admin` separately from `/orders`.
