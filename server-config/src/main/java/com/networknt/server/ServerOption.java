@@ -31,6 +31,7 @@ public enum ServerOption {
     ALWAYS_SET_DATE("alwaysSetDate", ServerConfig::isAlwaysSetDate),
     MAX_TRANSFER_FILE_SIZE("maxTransferFileSize", ServerConfig::getMaxTransferFileSize),
     ALLOW_UNESCAPED_CHARACTERS_IN_URL("allowUnescapedCharactersInUrl", ServerConfig::isAllowUnescapedCharactersInUrl),
+    READ_TIMEOUT("readTimeout", ServerConfig::getReadTimeout),
     SHUTDOWN_TIMEOUT("shutdownTimeout", ServerConfig::getShutdownTimeout);
 
     private final String value;
@@ -142,10 +143,17 @@ public enum ServerOption {
                 }
                 yield true;
             }
+            case READ_TIMEOUT -> {
+                if (value == null || serverConfig.getReadTimeout() <= 0) {
+                    serverConfig.setReadTimeout(null);
+                    yield value instanceof String text && text.isBlank();
+                }
+                yield true;
+            }
             case SHUTDOWN_TIMEOUT -> {
                 if (value == null || Config.loadIntegerValue(ServerConfig.SHUTDOWN_TIMEOUT, value) <= 0) {
                     serverConfig.setShutdownTimeout(null);
-                    yield false;
+                    yield value instanceof String text && text.isBlank();
                 }
                 yield true;
             }
