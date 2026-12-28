@@ -1,1 +1,3 @@
 readTimeout: 5000
+shutdownTimeout: 1234
+enableHttp2: true

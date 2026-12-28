@@ -347,7 +347,7 @@ public class  ServerConfig {
     @IntegerField(
             configFieldName = READ_TIMEOUT,
             externalizedKeyName = READ_TIMEOUT,
-            description = "Socket read timeout in milliseconds for all listeners. Omit or leave blank to keep the transport default."
+            description = "Socket read timeout in milliseconds for all listeners. With HTTP/2 this covers the whole connection, including time spent waiting for a response. Omit or leave blank to keep the transport default."
     )
     Integer readTimeout;
 

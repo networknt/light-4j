@@ -82,7 +82,7 @@ backlog: ${server.backlog:10000}
 alwaysSetDate: ${server.alwaysSetDate:false}
 # Server string used to mark the server. Default to L for light-4j.
 serverString: ${server.serverString:L}
-# Socket read timeout in milliseconds for all listeners. Omit or leave blank to keep the transport default.
+# Socket read timeout in milliseconds for all listeners. With HTTP/2 this covers the whole connection, including time spent waiting for a response. Omit or leave blank to keep the transport default.
 readTimeout: ${server.readTimeout:}
 # The server shutdown timeout in milliseconds after which the executor will be forcefully shut down
 # interrupting tasks which are still executing.
