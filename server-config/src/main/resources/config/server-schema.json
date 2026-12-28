@@ -161,6 +161,11 @@
       "description" : "Server string used to mark the server. Default to L for light-4j.",
       "default" : "L"
     },
+    "readTimeout" : {
+      "type" : "integer",
+      "description" : "Socket read timeout in milliseconds for all listeners. With HTTP/2 this covers the whole connection, including time spent waiting for a response. Omit or leave blank to keep the transport default.",
+      "format" : "int32"
+    },
     "shutdownTimeout" : {
       "type" : "integer",
       "description" : "The server shutdown timeout in milliseconds after which the executor will be forcefully shut down\ninterrupting tasks which are still executing.",
