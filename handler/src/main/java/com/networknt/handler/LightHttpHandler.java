@@ -62,7 +62,7 @@ public interface LightHttpHandler extends HttpHandler {
      * @param args     Arguments for formatting the error description.
      */
     default void setExchangeStatus(HttpServerExchange exchange, String code, final Object... args) {
-        setExchangeStatus(exchange, resolveStatus(code, args));
+        setExchangeStatus(exchange, new Status(code, args));
     }
 
     /**
@@ -75,24 +75,31 @@ public interface LightHttpHandler extends HttpHandler {
      */
     default void setExchangeStatus(HttpServerExchange exchange, String code, Map<String, Object> metadata, final Object... args) {
         var status = new Status(code, args);
-
-        // There is no entry in status.yml for this particular error code.
-        if (status.getStatusCode() == 0)
-            status = new Status(ERROR_NOT_DEFINED, code);
-
         status.setMetadata(metadata);
         setExchangeStatus(exchange, status);
     }
 
     /** Resolve a status without sending it, using the same fallback as the string-based status writer. */
     static Status resolveStatus(String code, Object... args) {
-        var status = new Status(code, args);
-        return status.getStatusCode() == 0 ? new Status(ERROR_NOT_DEFINED, code) : status;
+        return withFallback(new Status(code, args));
+    }
+
+    private static Status withFallback(Status status) {
+        if (status.getStatusCode() != 0) return status;
+
+        var fallback = new Status(ERROR_NOT_DEFINED, status.getCode());
+        if (fallback.getStatusCode() == 0) {
+            // A custom catalog may also omit ERR10042 itself.
+            fallback = new Status(400, ERROR_NOT_DEFINED, "ERROR_NOT_DEFINED",
+                    "Error code " + status.getCode() + " is not defined in status.yml file");
+        }
+        fallback.setMetadata(status.getMetadata());
+        return fallback;
     }
 
     /** Sends a standard error response with caller-controlled error logging. */
     default void setExchangeStatus(HttpServerExchange exchange, boolean logError, String code, Object... args) {
-        writeExchangeStatus(exchange, resolveStatus(code, args), logError);
+        writeExchangeStatus(exchange, new Status(code, args), logError);
     }
 
     /**
@@ -107,6 +114,8 @@ public interface LightHttpHandler extends HttpHandler {
     }
 
     private void writeExchangeStatus(HttpServerExchange ex, Status status, boolean logError) {
+        status = withFallback(status);
+
         // Wrap default status into custom status if the implementation of StatusWrapper was provided
         StatusWrapper statusWrapper;
 
@@ -120,7 +129,8 @@ public interface LightHttpHandler extends HttpHandler {
         status = statusWrapper == null ? status : statusWrapper.wrap(status, ex);
         ex.setStatusCode(status.getStatusCode());
         ex.getResponseHeaders().put(Headers.CONTENT_TYPE, ContentType.APPLICATION_JSON.value());
-        status.setDescription(status.getDescription().replaceAll("\\\\", "\\\\\\\\").replaceAll("\"", "\\\\\""));
+        String description = status.getDescription();
+        status.setDescription(description == null ? "" : description.replaceAll("\\\\", "\\\\\\\\").replaceAll("\"", "\\\\\""));
 
         var elements = Thread.currentThread().getStackTrace();
 

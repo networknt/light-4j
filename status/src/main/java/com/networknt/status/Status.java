@@ -99,7 +99,7 @@ public class Status {
             this.message = (String) map.get("message");
             this.description = (String) map.get("description");
             try {
-                this.description = format(this.description, args);
+                this.description = this.description == null ? "" : format(this.description, args);
             } catch (IllegalFormatException e) {
 //                logger.warn(format("Error formatting description of status %s", code), e);
             }
@@ -127,7 +127,7 @@ public class Status {
             this.description = (String) map.get("description");
             this.metadata = metadata;
             try {
-                this.description = format(this.description, args);
+                this.description = this.description == null ? "" : format(this.description, args);
             } catch (IllegalFormatException e) {
 //                logger.warn(format("Error formatting description of status %s", code), e);
             }
