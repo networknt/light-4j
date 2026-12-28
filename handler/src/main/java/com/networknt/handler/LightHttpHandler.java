@@ -130,7 +130,7 @@ public interface LightHttpHandler extends HttpHandler {
         ex.setStatusCode(status.getStatusCode());
         ex.getResponseHeaders().put(Headers.CONTENT_TYPE, ContentType.APPLICATION_JSON.value());
         String description = status.getDescription();
-        status.setDescription(description == null ? "" : description.replaceAll("\\\\", "\\\\\\\\").replaceAll("\"", "\\\\\""));
+        status.setDescription(description == null ? "" : description.replace("\\", "\\\\").replace("\"", "\\\""));
 
         var elements = Thread.currentThread().getStackTrace();
 
