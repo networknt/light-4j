@@ -25,7 +25,7 @@
 - Token exchange preserves path prefix order through Config Server JSON loading and config key injection. Blank default auth types are treated as unset, blank path mappings are skipped with a warning, and surrounding whitespace is trimmed. Auth type, request header and shared config environment variable lookups use locale-independent casing.
   **Before upgrading**, review overlapping paths. The first configured match wins, so list the most specific path first.
 
-- SWT `skipPathPrefixes` and unified security `pathPrefixAuths`, including HMAC policies, now match whole path segments. The first matching policy still wins. **Before upgrading**, add explicit entries for paths that relied on partial matches, such as `/orders-admin` under `/orders`. Each `pathPrefixAuths` entry requires a `prefix` key. A missing key stops startup. Blank policy prefixes are ignored with a warning. Use `/` for a catch-all. See [#2973](https://github.com/networknt/light-4j/issues/2973).
+- SWT `skipPathPrefixes` and unified security `pathPrefixAuths`, including HMAC policies, now match whole path segments. The first matching policy still wins. **Before upgrading**, add explicit entries for paths that relied on partial matches, such as `/orders-admin` under `/orders`. Each `pathPrefixAuths` entry requires a `prefix` key. A missing key or a blank prefix on an HMAC policy stops startup. Other blank policy prefixes are ignored with a warning. Use `/` for a catch-all. See [#2973](https://github.com/networknt/light-4j/issues/2973).
 
 - Standalone JWT, SWT and unified security handlers stop the chain when verification has started a response, completed the exchange or set an HTTP error status. Rejected requests no longer proceed when the error response cannot be sent.
 

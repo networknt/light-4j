@@ -1,5 +1,6 @@
 package com.networknt.security;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.networknt.config.schema.ArrayField;
 import com.networknt.config.schema.BooleanField;
 import com.networknt.config.schema.StringField;
@@ -7,6 +8,14 @@ import com.networknt.config.schema.StringField;
 import java.util.List;
 
 public class UnifiedPathPrefixAuth {
+
+    // Position before blank policies were removed. Programmatic rules have no source index.
+    @JsonIgnore
+    int sourceIndex = -1;
+
+    public int sourceIndexOr(int fallback) {
+        return sourceIndex >= 0 ? sourceIndex : fallback;
+    }
 
     @StringField(configFieldName = "prefix")
     String prefix;
