@@ -66,6 +66,7 @@ public class  ServerConfig {
     public static final String IO_THREADS = "ioThreads";
     public static final String WORKER_THREADS = "workerThreads";
     public static final String BACKLOG = "backlog";
+    public static final String READ_TIMEOUT = "readTimeout";
     public static final String SHUTDOWN_TIMEOUT = "shutdownTimeout";
     public static final String SHUTDOWN_GRACEFUL_PERIOD = "shutdownGracefulPeriod";
     public static final String ALWAYS_SET_DATE = "alwaysSetDate";
@@ -344,6 +345,13 @@ public class  ServerConfig {
 
 
     @IntegerField(
+            configFieldName = READ_TIMEOUT,
+            externalizedKeyName = READ_TIMEOUT,
+            description = "Socket read timeout in milliseconds for all listeners. With HTTP/2 this covers the whole connection, including time spent waiting for a response. Omit or leave blank to keep the transport default."
+    )
+    Integer readTimeout;
+
+    @IntegerField(
             configFieldName = SHUTDOWN_TIMEOUT,
             externalizedKeyName = SHUTDOWN_TIMEOUT,
             description = "The server shutdown timeout in milliseconds after which the executor will be forcefully shut down\n" +
@@ -524,6 +532,8 @@ public class  ServerConfig {
             if(object != null) workerThreads = Config.loadIntegerValue(WORKER_THREADS, object);
             object = mappedConfig.get(BACKLOG);
             if(object != null) backlog = Config.loadIntegerValue(BACKLOG, object);
+            object = mappedConfig.get(READ_TIMEOUT);
+            if(object != null) readTimeout = Config.loadIntegerValue(READ_TIMEOUT, object);
             object = mappedConfig.get(SHUTDOWN_TIMEOUT);
             if(object != null) shutdownTimeout = Config.loadIntegerValue(SHUTDOWN_TIMEOUT, object);
             object = mappedConfig.get(SHUTDOWN_GRACEFUL_PERIOD);
@@ -781,6 +791,14 @@ public class  ServerConfig {
 
     public void setBacklog(int backlog) {
         this.backlog = backlog;
+    }
+
+    public Integer getReadTimeout() {
+        return readTimeout;
+    }
+
+    public void setReadTimeout(Integer readTimeout) {
+        this.readTimeout = readTimeout;
     }
 
     public Integer getShutdownTimeout() {
