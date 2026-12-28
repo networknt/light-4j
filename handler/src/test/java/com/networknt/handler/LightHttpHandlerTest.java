@@ -32,7 +32,7 @@ import static org.mockito.Mockito.*;
 
 class LightHttpHandlerTest {
     private static final String MISSING = "ERR_NOT_IN_CATALOG";
-    private final LightHttpHandler handler = exchange -> {};
+    private final LightHttpHandler handler = ignored -> {};
     private final HttpServerExchange exchange = spy(new HttpServerExchange(null));
     private final Sender sender = mock(Sender.class);
 
@@ -70,6 +70,12 @@ class LightHttpHandlerTest {
     void missingCodeWithLoggingDisabledFallsBack() {
         handler.setExchangeStatus(exchange, false, MISSING);
         assertResponse(new Status("ERR10042", MISSING));
+    }
+
+    @Test
+    void escapesBackslashesAndQuotesInDescription() {
+        handler.setExchangeStatus(exchange, new Status(400, "CUSTOM", "Bad request", "a\\b\"c"));
+        assertResponse(new Status(400, "CUSTOM", "Bad request", "a\\\\b\\\"c"));
     }
 
     @Test
