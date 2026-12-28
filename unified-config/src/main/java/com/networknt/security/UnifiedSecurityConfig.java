@@ -299,10 +299,14 @@ public class UnifiedSecurityConfig {
                 throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "].prefix is required and must be a string." + hint);
             }
             if (prefix.isBlank()) {
+                if (value.get(HMAC_PROFILE) != null) {
+                    throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "].prefix must not be blank for an HMAC rule.");
+                }
                 logger.warn("Ignoring blank pathPrefixAuths[{}].prefix", index);
                 continue;
             }
             UnifiedPathPrefixAuth unifiedPathPrefixAuth = new UnifiedPathPrefixAuth();
+            unifiedPathPrefixAuth.sourceIndex = index;
             unifiedPathPrefixAuth.setPrefix(prefix);
             unifiedPathPrefixAuth.setBasic(value.get(BASIC) == null ? false : (Boolean)value.get(BASIC));
             unifiedPathPrefixAuth.setJwt(value.get(JWT) == null ? false : (Boolean)value.get(JWT));
@@ -311,7 +315,7 @@ public class UnifiedSecurityConfig {
             unifiedPathPrefixAuth.setApikey(value.get(APIKEY) == null ? false : (Boolean)value.get(APIKEY));
             Object hmacProfile = value.get(HMAC_PROFILE);
             if (hmacProfile != null && !(hmacProfile instanceof String))
-                throw new ConfigException(HMAC_PROFILE + " must be a string value.");
+                throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "]." + HMAC_PROFILE + " must be a string value.");
             unifiedPathPrefixAuth.setHmacProfile((String) hmacProfile);
             if (value.get(JWK_SERVICE_IDS) != null) {
                 unifiedPathPrefixAuth.setJwkServiceIds(parseServiceIds(value.get(JWK_SERVICE_IDS), JWK_SERVICE_IDS));
@@ -338,7 +342,7 @@ public class UnifiedSecurityConfig {
             UnifiedPathPrefixAuth rule = pathPrefixAuths.get(index);
             String profile = rule.getHmacProfile();
             if (profile == null) continue;
-            String path = PATH_PREFIX_AUTHS + '[' + index + ']';
+            String path = PATH_PREFIX_AUTHS + '[' + rule.sourceIndexOr(index) + ']';
             if (profile.isBlank())
                 throw new ConfigException(path + ".hmacProfile must not be blank.");
             if (rule.getPrefix() == null || rule.getPrefix().isBlank())
