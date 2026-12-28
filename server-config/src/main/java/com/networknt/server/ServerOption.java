@@ -146,14 +146,14 @@ public enum ServerOption {
             case READ_TIMEOUT -> {
                 if (value == null || serverConfig.getReadTimeout() <= 0) {
                     serverConfig.setReadTimeout(null);
-                    yield false;
+                    yield value instanceof String text && text.isBlank();
                 }
                 yield true;
             }
             case SHUTDOWN_TIMEOUT -> {
                 if (value == null || Config.loadIntegerValue(ServerConfig.SHUTDOWN_TIMEOUT, value) <= 0) {
                     serverConfig.setShutdownTimeout(null);
-                    yield false;
+                    yield value instanceof String text && text.isBlank();
                 }
                 yield true;
             }

@@ -262,7 +262,18 @@ public class Server {
 
     static Undertow.Builder createBuilder(ServerConfig config) {
         Undertow.Builder builder = Undertow.builder();
+        if (config.isEnableHttp2()) {
+            builder.setServerOption(UndertowOptions.ENABLE_HTTP2, true);
+        }
+        if (config.getShutdownTimeout() != null) {
+            builder.setServerOption(UndertowOptions.SHUTDOWN_TIMEOUT, config.getShutdownTimeout());
+        }
         if (config.getReadTimeout() != null) {
+            if (config.isEnableHttp2()) {
+                logger.warn("server.readTimeout={} ms applies to the entire HTTP/2 connection. "
+                        + "It can interrupt active responses. Allow for the slowest response, "
+                        + "streaming gaps and idle pooled connections.", config.getReadTimeout());
+            }
             builder.setSocketOption(Options.READ_TIMEOUT, config.getReadTimeout());
         }
         return builder;
@@ -288,10 +299,6 @@ public class Server {
                         "Unable to start the server as both http and https are disabled in server.yml");
             }
 
-            if (serverConfig.enableHttp2) {
-                builder.setServerOption(UndertowOptions.ENABLE_HTTP2, true);
-            }
-
             if (serverConfig.isEnableTwoWayTls()) {
                builder.setSocketOption(Options.SSL_CLIENT_AUTH_MODE, SslClientAuthMode.REQUIRED);
             }
@@ -309,8 +316,6 @@ public class Server {
                     .setServerOption(UndertowOptions.MAX_ENTITY_SIZE, serverConfig.getMaxTransferFileSize())
                     .setServerOption(UndertowOptions.MULTIPART_MAX_ENTITY_SIZE, 10*serverConfig.getMaxTransferFileSize())
                     .setHandler(Handlers.header(handler, Headers.SERVER_STRING, serverConfig.getServerString())).setWorkerThreads(serverConfig.getWorkerThreads()).build();
-
-            if(serverConfig.getShutdownTimeout() != null) builder.setServerOption(UndertowOptions.SHUTDOWN_TIMEOUT, serverConfig.getShutdownTimeout());
 
             server.start();
             System.out.println("HOST IP: " + getAddress());

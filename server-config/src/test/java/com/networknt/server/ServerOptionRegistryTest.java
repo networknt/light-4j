@@ -120,6 +120,15 @@ class ServerOptionRegistryTest {
     }
 
     @Test
+    void blankTimeoutsKeepDefaultsWithoutWarnings() {
+        useFixture("readTimeout: ''\nshutdownTimeout: '  '\n", false);
+        ServerConfig config = ServerConfig.load();
+        assertNull(config.getReadTimeout());
+        assertNull(config.getShutdownTimeout());
+        assertEquals(0, invalidWarnings());
+    }
+
+    @Test
     void missingOptionsKeepTheRawKeySetWhileRuntimeGetsDefaults() {
         useFixture("", false);
         ServerConfig server = ServerConfig.load();
