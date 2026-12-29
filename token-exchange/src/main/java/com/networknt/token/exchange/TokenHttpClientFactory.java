@@ -84,6 +84,15 @@ public class TokenHttpClientFactory {
                 .build();
     }
 
+    HttpResponse<String> exchange(RequestSchema schema, HttpRequest request) throws InterruptedException {
+        if (schema.isCacheHttpClient()) {
+            return send(getOrCreateClient(schema), request);
+        }
+        try (var client = getOrCreateClient(schema)) {
+            return send(client, request);
+        }
+    }
+
     /**
      * Sends an HTTP request and returns the response.
      */

@@ -71,8 +71,7 @@ public class TokenExchangeService {
         if (VariableResolver.usesRequestContext(request.getHeaders())
                 || VariableResolver.usesRequestContext(request.getBody())) {
             // Only the configured defaults are shared. Provider results belong to this caller.
-            sharedVariables = new SharedVariableSchema();
-            sharedVariables.getVariables().putAll(tokenSchema.getSharedVariables().getVariables());
+            sharedVariables = copyVariables(tokenSchema.getSharedVariables());
             refreshToken(tokenSchema, sharedVariables, parsedContext);
         } else {
             sharedVariables = cachedVariables(tokenSchema, parsedContext);
@@ -83,16 +82,35 @@ public class TokenExchangeService {
         incomingContext.updateRequest(resultMap);
     }
 
-    private SharedVariableSchema cachedVariables(TokenSchema tokenSchema, RequestContext parsedContext)
+    private static SharedVariableSchema copyVariables(SharedVariableSchema variables) {
+        var copy = new SharedVariableSchema();
+        copy.getVariables().putAll(variables.getVariables());
+        return copy;
+    }
+
+    private SharedVariableSchema cachedVariables(TokenSchema schema, RequestContext context)
             throws InterruptedException {
-        final var sharedVariables = tokenSchema.getSharedVariables();
-        if (isTokenExpired(tokenSchema)) {
-            LOG.debug("Cached token is expired. Requesting a new token.");
-            refreshTokenSafely(tokenSchema, sharedVariables, parsedContext);
-        } else {
-            LOG.debug("Using cached token.");
+        var current = schema.getSharedVariables();
+        if (!isTokenExpired(current)) {
+            return current;
         }
-        return sharedVariables;
+        var lock = schema.getTokenRefreshLock();
+        lock.lockInterruptibly();
+        try {
+            current = schema.getSharedVariables();
+            if (!isTokenExpired(current)) {
+                return current;
+            }
+            var refreshed = copyVariables(current);
+            refreshToken(schema, refreshed, context);
+            if (schema.getTokenUpdate().isUpdateExpirationFromTtl()) {
+                refreshed.updateExpiration();
+            }
+            schema.publishSharedVariables(refreshed);
+            return refreshed;
+        } finally {
+            lock.unlock();
+        }
     }
 
     /**
@@ -129,33 +147,6 @@ public class TokenExchangeService {
         return resultMap;
     }
 
-    /**
-     * Thread-safe wrapper that ensures only one thread refreshes the token at a time.
-     */
-    private void refreshTokenSafely(
-            final TokenSchema schema,
-            final SharedVariableSchema sharedVariables,
-            final RequestContext requestContext
-    ) throws InterruptedException {
-        final var lock = schema.getTokenRefreshLock();
-        lock.lockInterruptibly();
-        try {
-            // Double-check if token is still expired after acquiring lock
-            // Another thread may have already refreshed it
-            if (isTokenExpired(schema)) {
-                refreshToken(schema, sharedVariables, requestContext);
-            } else {
-                LOG.debug("Token was refreshed by another thread, using cached token.");
-            }
-        } finally {
-            lock.unlock();
-        }
-    }
-
-    /**
-     * Refreshes the token by making a request to the token service.
-     * Shared variables require the schema lock. Request-local variables need no lock.
-     */
     private void refreshToken(
             final TokenSchema schema,
             final SharedVariableSchema sharedVariables,
@@ -174,9 +165,8 @@ public class TokenExchangeService {
         final var resolvedHeaders = requestSchema.getResolvedHeaders(sharedVariables, requestContext);
         final var resolvedBody = requestSchema.getResolvedBody(sharedVariables, requestContext);
 
-        final var client = this.httpClientFactory.getOrCreateClient(requestSchema);
         final var request = this.httpClientFactory.buildRequest(requestSchema, resolvedHeaders, resolvedBody);
-        final var response = this.httpClientFactory.send(client, request);
+        final var response = this.httpClientFactory.exchange(requestSchema, request);
 
         if (response.statusCode() < 200 || response.statusCode() > 299) {
             throw new IllegalStateException("Token provider returned HTTP " + response.statusCode());
@@ -184,18 +174,12 @@ public class TokenExchangeService {
 
         // Write response data to shared variables
         schema.getTokenSource().writeResponseToSharedVariables(sharedVariables, response);
-
-        // Update expiration if configured
-        if (schema.getTokenUpdate().isUpdateExpirationFromTtl()) {
-            sharedVariables.updateExpiration();
-        }
     }
 
     /**
      * Checks if the cached token is expired (including grace period).
      */
-    private boolean isTokenExpired(final TokenSchema schema) {
-        final var sharedVariables = schema.getSharedVariables();
+    private boolean isTokenExpired(final SharedVariableSchema sharedVariables) {
         final var waitLength = sharedVariables.getTokenTtlUnit().unitToMillis(sharedVariables.getWaitLength());
         return System.currentTimeMillis() >= (sharedVariables.getExpiration() - waitLength);
     }
