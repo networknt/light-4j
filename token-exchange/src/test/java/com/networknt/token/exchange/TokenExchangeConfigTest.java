@@ -62,6 +62,39 @@ class TokenExchangeConfigTest {
     }
 
     @Test
+    void normalizesConfiguredPrefixesAndRequestPathsTogether() {
+        for (String prefix : new String[]{"/files%2Fprivate", "/files%5cprivate", "/files\\private",
+                "/files//private", "/files;v=1/private", "/files%3Bv=1%2Fprivate"}) {
+            var config = load(Map.of("pathAuthMappings", Map.of(prefix, "basic")));
+            assertEquals(Map.of("/files/private", AuthType.BASIC), config.getPathAuthMappings(), prefix);
+            assertEquals(AuthType.BASIC, config.resolveAuthTypeFromPath("/files/private/x"));
+            assertEquals(AuthType.BASIC, config.resolveAuthTypeFromPath("/files%3bv=1%2Fprivate;v=2/x"));
+            assertNull(config.resolveAuthTypeFromPath("/files/private-other"));
+        }
+    }
+
+    @Test
+    void disabledConfigurationDefersPrefixValidationUntilActivation() {
+        var paths = Map.of("/files", "basic", "//files", "jwt_bearer", ";v=1", "basic");
+        assertFalse(load(Map.of("enabled", false, "pathAuthMappings", paths)).isEnabled());
+        Map<String, Object> active = Map.of("enabled", true, "pathAuthMappings", paths);
+        assertThrows(IllegalArgumentException.class, () -> load(active));
+    }
+
+    @Test
+    void rejectsPrefixesThatNormalizeToEmpty() {
+        Map<String, Object> values = Map.of("enabled", true, "pathAuthMappings", Map.of(";v=1", "basic"));
+        assertThrows(IllegalArgumentException.class, () -> load(values));
+    }
+
+    @Test
+    void rejectsDuplicateNormalizedPrefixes() {
+        Map<String, Object> values = Map.of("enabled", true, "pathAuthMappings", Map.of("/files/private", "basic", "/files%2fprivate", "jwt_bearer"));
+        var error = assertThrows(IllegalArgumentException.class, () -> load(values));
+        assertTrue(error.getMessage().contains("/files/private"));
+    }
+
+    @Test
     void matchesWholePathSegments() {
         var paths = new LinkedHashMap<String, String>();
         paths.put("/pay", "basic");

@@ -24,6 +24,7 @@ import com.networknt.config.ConfigException;
 import com.networknt.config.JsonMapper;
 import com.networknt.config.schema.*;
 import com.networknt.server.ModuleRegistry;
+import com.networknt.utility.PathPolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xnio.Bits;
@@ -276,7 +277,7 @@ public class WhitelistConfig {
         if (!trimmed.startsWith("/")) {
             throw new ConfigException("Whitelist path '" + key + "' must start with '/'");
         }
-        return WhitelistHandler.normalizePath(trimmed);
+        return PathPolicy.normalizePath(trimmed);
     }
 
     public void setPaths(Map<String, Object> paths) {
