@@ -95,13 +95,9 @@ public class WhitelistConfig {
             externalizedKeyName = DEFAULT_ALLOW,
             defaultValue = "true",
             description = """
-                    Default allowed or denied if there is no rules defined for the path or the path is not defined.
-                    If defaultAllow is true, all IP addresses defined under the matched path will be allowed and IP
-                    addresses are not in the list will be denied. If the request path prefix is not defined, then all
-                    requests will be allowed by default. Basically, only IPs not listed under a path will be denied.
-                    If defaultAllow is false, all IP addresses defined under the matched path will be denied and IP
-                    addresses are not in the list will be allowed. If the request path prefix is not defined, then all
-                    requests will be denied by default. Basically, only IPs not listed under a path will be allowed.
+                    When no path matches, defaultAllow determines whether the request is allowed.
+                    On a matched path, true allows only listed addresses. False blocks listed addresses
+                    and allows every other address.
                     """
     )
     boolean defaultAllow;
@@ -116,7 +112,8 @@ public class WhitelistConfig {
                     Put specific paths first and use / last as a catch-all. Blank prefixes are ignored.
                     Prefixes and request paths use the same separators and ignore path parameters.
                     Prefixes must be unique after normalization.
-                    Each nonblank prefix requires a non-empty list of IP rules. Empty or null lists fail configuration loading.
+                    When enabled, each nonblank prefix requires a non-empty list of IP rules.
+                    A rejected list on reload leaves the last valid enabled policy in effect.
                     The following format is the YAML format suitable for externalized values.yml in local filesystem.
                      /health/com.networknt.petstore-1.0.0:
                        - 127.0.0.1
@@ -134,50 +131,57 @@ public class WhitelistConfig {
                     The following format is the JSON format suitable for both local values.yml and config server.
                     paths: {"/health/com.networknt.petstore-1.0.0":["127.0.0.1","10.10.*.*","127.0.0.48/30"],"/prometheus":["FE45:00:00:000:0:AAA:FFFF:0045","FE45:00:00:000:0:AAA:FFFF:*","FE45:00:00:000:0:AAA:FFFF:01F4/127"],"/data":["127.0.0.2","10.10.*.*","127.0.0.48/30"]}
                     """,
-            valueTypeOneOf = {List.class, String.class}
+            valueArray = @ArrayField(configFieldName = "rules", items = String.class, minItems = 1, itemsPattern = "[^\\s]")
     )
     Map<String, IpAcl> prefixAcl = new LinkedHashMap<>();
 
-    private Map<String, Object> mappedConfig;
+    private final Map<String, Object> mappedConfig;
 
-    private static volatile WhitelistConfig instance;
+    // Remember rejected maps too, so each bad reload is logged only once.
+    private record Snapshot(Map<String, Object> source, WhitelistConfig policy) {}
+    private static volatile Snapshot snapshot;
 
-    private WhitelistConfig() {
-        this(CONFIG_NAME);
-    }
-
-    /**
-     * Please note that this constructor is only for testing to load different config files
-     * to test different configurations.
-     * @param configName String
-     */
-    private WhitelistConfig(String configName) {
-        mappedConfig = Config.getInstance().getJsonMapConfig(configName);
+    private WhitelistConfig(Map<String, Object> mappedConfig) {
+        this.mappedConfig = mappedConfig;
         setConfigData();
         setConfigMap();
     }
+
     public static WhitelistConfig load() {
         return load(CONFIG_NAME);
     }
 
     public static WhitelistConfig load(String configName) {
-        if (CONFIG_NAME.equals(configName)) {
-            Map<String, Object> mappedConfig = Config.getInstance().getJsonMapConfig(configName);
-            if (instance != null && instance.getMappedConfig() == mappedConfig) {
-                return instance;
-            }
-            synchronized (WhitelistConfig.class) {
-                mappedConfig = Config.getInstance().getJsonMapConfig(configName);
-                if (instance != null && instance.getMappedConfig() == mappedConfig) {
-                    return instance;
-                }
-                instance = new WhitelistConfig(configName);
-                // Register the module with the configuration.
-                ModuleRegistry.registerModule(configName, WhitelistConfig.class.getName(), Config.getNoneDecryptedInstance().getJsonMapConfigNoCache(configName), null);
-                return instance;
-            }
+        Map<String, Object> source = Config.getInstance().getJsonMapConfig(configName);
+        if (!CONFIG_NAME.equals(configName)) {
+            return new WhitelistConfig(source);
         }
-        return new WhitelistConfig(configName);
+        Snapshot current = snapshot;
+        if (current != null && current.source() == source) {
+            return current.policy();
+        }
+        synchronized (WhitelistConfig.class) {
+            source = Config.getInstance().getJsonMapConfig(configName);
+            current = snapshot;
+            if (current != null && current.source() == source) {
+                return current.policy();
+            }
+            WhitelistConfig policy;
+            try {
+                policy = new WhitelistConfig(source);
+            } catch (ConfigException e) {
+                if (current == null || !current.policy().isEnabled()) {
+                    throw e;
+                }
+                logger.error("Rejected whitelist reload. Keeping the previous policy. {}", e.getMessage());
+                snapshot = new Snapshot(source, current.policy());
+                return current.policy();
+            }
+            ModuleRegistry.registerModule(configName, WhitelistConfig.class.getName(),
+                    Config.getNoneDecryptedInstance().getJsonMapConfigNoCache(configName), null);
+            snapshot = new Snapshot(source, policy);
+            return policy;
+        }
     }
 
     public boolean isEnabled() {
@@ -252,11 +256,16 @@ public class WhitelistConfig {
             if (!prefixes.add(prefix)) {
                 throw new ConfigException("Duplicate whitelist path after normalization: " + prefix);
             }
-            List<String> peers = (List<String>) entry.getValue();
-            if (peers == null || peers.isEmpty()) {
+            if (!(entry.getValue() instanceof List<?> peers) || peers.isEmpty()) {
+                if (!enabled) {
+                    continue;
+                }
                 throw new ConfigException("Whitelist path '" + entry.getKey() + "' requires a non-empty list of IP rules");
             }
-            for (String peer : peers) {
+            for (Object rule : peers) {
+                if (!(rule instanceof String peer) || peer.isBlank()) {
+                    throw new ConfigException("Invalid IP rule '" + rule + "' for whitelist path '" + entry.getKey() + "'");
+                }
                 addRule(prefix, peer, !this.defaultAllow);
             }
         }
@@ -276,7 +285,7 @@ public class WhitelistConfig {
         } else if (IP6_SLASH.matcher(peer).matches()) {
             addIpV6SlashPrefix(pathPrefix, peer, deny);
         } else {
-            throw new RuntimeException("InvalidIpPattern:" + peer);
+            throw new ConfigException("Invalid IP rule '" + peer + "' for whitelist path '" + pathPrefix + "'");
         }
     }
 
