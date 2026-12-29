@@ -80,6 +80,7 @@ public class TokenExchangeService {
         var update = tokenSchema.getTokenUpdate();
         var resultMap = this.createResultMap(update, sharedVariables, parsedContext);
         incomingContext.updateRequest(resultMap);
+        LOG.debug("Token exchange successful.");
     }
 
     private static SharedVariableSchema copyVariables(SharedVariableSchema variables) {
@@ -147,6 +148,19 @@ public class TokenExchangeService {
         return resultMap;
     }
 
+    public static final class ProviderStatusException extends IllegalStateException {
+        private final int statusCode;
+
+        private ProviderStatusException(int statusCode) {
+            super("Token provider returned HTTP " + statusCode);
+            this.statusCode = statusCode;
+        }
+
+        public int statusCode() {
+            return statusCode;
+        }
+    }
+
     private void refreshToken(
             final TokenSchema schema,
             final SharedVariableSchema sharedVariables,
@@ -169,7 +183,7 @@ public class TokenExchangeService {
         final var response = this.httpClientFactory.exchange(requestSchema, request);
 
         if (response.statusCode() < 200 || response.statusCode() > 299) {
-            throw new IllegalStateException("Token provider returned HTTP " + response.statusCode());
+            throw new ProviderStatusException(response.statusCode());
         }
 
         // Write response data to shared variables

@@ -26,6 +26,7 @@ import io.undertow.server.HttpServerExchange;
 import io.undertow.util.Headers;
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.handler.RequestPathValidator;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
 import org.slf4j.Logger;
@@ -34,6 +35,7 @@ import org.slf4j.LoggerFactory;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 /**
  * Token Exchange Handler that exchanges an incoming JWT token for a new token
@@ -54,7 +56,8 @@ import java.util.Map;
  */
 public class TokenExchangeHandler implements MiddlewareHandler {
     private static final Logger logger = LoggerFactory.getLogger(TokenExchangeHandler.class);
-    private static final String STATUS_TOKEN_EXCHANGE_FAILED = "ERR10001";
+    private static final String STATUS_TOKEN_EXCHANGE_FAILED = "ERR11648";
+    private static final Pattern REPEATED_SLASHES = Pattern.compile("/{2,}");
 
     private volatile HttpHandler next;
     private volatile Snapshot snapshot;
@@ -95,6 +98,11 @@ public class TokenExchangeHandler implements MiddlewareHandler {
         TokenExchangeConfig config = current.config();
 
         if (config.isEnabled()) {
+            if (RequestPathValidator.hasDotSegment(exchange)) {
+                setExchangeStatus(exchange, RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
+                exchange.endExchange();
+                return;
+            }
             String authHeader = exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION);
             if (authHeader != null && !authHeader.isEmpty()) {
                 try {
@@ -103,22 +111,33 @@ public class TokenExchangeHandler implements MiddlewareHandler {
 
                     // Use the TokenExchangeService to transform the token
                     current.service().transform(requestParser);
-
-                    logger.debug("Token exchange successful.");
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     logger.error("Token exchange was interrupted", e);
-                    setExchangeStatus(exchange, new Status(STATUS_TOKEN_EXCHANGE_FAILED, "Token exchange was interrupted"));
+                    setExchangeStatus(exchange, exchangeFailure("due to interruption"));
                     return;
                 } catch (Exception e) {
                     logger.error("Token exchange failed", e);
-                    setExchangeStatus(exchange, new Status(STATUS_TOKEN_EXCHANGE_FAILED, "Token exchange failed: " + e.getMessage()));
+                    setExchangeStatus(exchange, exchangeFailure(failureReason(e)));
                     return;
                 }
             }
         }
 
         Handler.next(exchange, next);
+    }
+
+    private static String failureReason(Exception failure) {
+        // Other exception messages may contain sensitive provider or request data.
+        return failure instanceof TokenExchangeService.ProviderStatusException provider
+                ? "with provider HTTP " + provider.statusCode() : "during token processing";
+    }
+
+    private static Status exchangeFailure(String reason) {
+        Status status = new Status(STATUS_TOKEN_EXCHANGE_FAILED, reason);
+        // ERR11648 defaults to 400. This handler's contract is 401.
+        status.setStatusCode(401);
+        return status;
     }
 
     /**
@@ -145,8 +164,9 @@ public class TokenExchangeHandler implements MiddlewareHandler {
 
             String path = exchange.getRequestPath();
 
-            // Resolve auth type from path
-            AuthType authType = config.resolveAuthTypeFromPath(path);
+            // Normalize only for policy lookup. Keep the original path for templates and downstream handlers.
+            String policyPath = path.contains("//") ? REPEATED_SLASHES.matcher(path).replaceAll("/") : path;
+            AuthType authType = config.resolveAuthTypeFromPath(policyPath);
             if (authType == null) {
                 logger.warn("No auth type resolved for path: {}", path);
                 return null;
