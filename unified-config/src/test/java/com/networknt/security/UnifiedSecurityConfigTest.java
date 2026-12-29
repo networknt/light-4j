@@ -11,6 +11,17 @@ import java.util.Map;
 
 public class UnifiedSecurityConfigTest {
     @Test
+    void apiKeyOnlyRulesRequireCanonicalPrefixes() {
+        for (String prefix : List.of("/orders//items", "/orders%2Fitems", "/orders;v=1/items", "/orders\\items")) {
+            List<Map<String, Object>> rules = List.of(Map.of("prefix", prefix, "apikey", true),
+                    Map.of("prefix", "/orders", "jwt", true));
+            var error = Assertions.assertThrows(ConfigException.class,
+                    () -> UnifiedSecurityConfig.populatePathPrefixAuths(rules));
+            Assertions.assertTrue(error.getMessage().contains("pathPrefixAuths[0].prefix"));
+        }
+    }
+
+    @Test
     void blankHmacPrefixStopsStartupBeforeFallbackInBothFormats() {
         String name = "unified-blank-hmac-prefix";
         for (Object rules : List.of(List.of(Map.of("prefix", "  ", "hmacProfile", "github"),

@@ -12,6 +12,9 @@ import io.undertow.util.AttachmentKey;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+
 /**
  * For some legacy applications to migrate from the monolithic gateway to light-gateway without changing
  * any code, we need to support the API Key authentication on the light-gateway(LG) or light-client-proxy(LCP)
@@ -98,58 +101,41 @@ public class ApiKeyHandler implements MiddlewareHandler {
     }
 
     public boolean handleApiKey(HttpServerExchange exchange, String requestPath) {
-        if(logger.isTraceEnabled()) logger.trace("requestPath = {}", requestPath);
         ApiKeyConfig config = ApiKeyConfig.load(configName);
-        if (config.getPathPrefixAuths() != null) {
-            boolean matched = false;
-            boolean protectedPath = false;
-            // iterate all the ApiKey entries to find if any of them matches the request path.
-            for(ApiKey apiKey: config.getPathPrefixAuths()) {
-                String prefix = apiKey.getPathPrefix();
-                // Keep legacy coverage for denial only. Otherwise standalone mode would
-                // pass previously protected sibling paths through without a key.
-                if (prefix != null && requestPath.startsWith(prefix)) protectedPath = true;
-                if (PathPolicy.matchesPathPrefix(requestPath, prefix)) {
-                    // found the matched prefix, validate the apiKey by getting the header and compare.
-                    String k = exchange.getRequestHeaders().getFirst(apiKey.getHeaderName());
-                    if(config.hashEnabled) {
-                        // hash the apiKey and compare with the one in the config.
-                        try {
-                            matched = HashUtil.validatePassword(k.toCharArray(), apiKey.getApiKey());
-                            if(matched) {
-                                if (logger.isTraceEnabled())
-                                    logger.trace("Found valid apiKey with prefix = {} headerName = {}", apiKey.getPathPrefix(), apiKey.getHeaderName());
-                                break;
-                            }
-                        } catch (Exception e) {
-                            // there is no way to get here as the validatePassword will not throw any exception.
-                            logger.error("Exception:", e);
-                        }
-                    } else {
-                        // if not hash enabled, then compare the apiKey directly.
-                        if(apiKey.getApiKey().equals(k)) {
-                            if (logger.isTraceEnabled())
-                                logger.trace("Found matched apiKey with prefix = {} headerName = {}", apiKey.getPathPrefix(), apiKey.getHeaderName());
-                            matched = true;
-                            break;
-                        }
-                    }
-                }
+        var rules = config.getPathPrefixAuths();
+        if (rules == null) return allowUnconfiguredPath(exchange, requestPath);
+
+        String policyPath = PathPolicy.normalizePath(requestPath);
+        boolean protectedPath = false;
+        for (ApiKey rule : rules) {
+            String prefix = rule.normalizedPathPrefix();
+            // Preserve legacy sibling coverage for denial only.
+            if (policyPath.startsWith(prefix)) protectedPath = true;
+            if (PathPolicy.matchesPathPrefix(policyPath, prefix)
+                    && matchesKey(exchange, rule, config.isHashEnabled())) {
+                return true;
             }
-            if (!protectedPath) {
-                return allowUnconfiguredPath(exchange, requestPath);
-            }
-            if(!matched) {
-                // at this moment, if not matched, then return an error message.
-                logger.error("Could not find matched APIKEY for request path {}", requestPath);
-                setExchangeStatus(exchange, API_KEY_MISMATCH, requestPath);
-                if(logger.isDebugEnabled()) logger.debug("ApiKeyHandler.handleRequest ends with an error.");
-                exchange.endExchange();
-                return false;
-            }
-            return true;
         }
-        return allowUnconfiguredPath(exchange, requestPath);
+        if (!protectedPath) return allowUnconfiguredPath(exchange, requestPath);
+        logger.error("Could not find matched APIKEY for request path {}", requestPath);
+        setExchangeStatus(exchange, API_KEY_MISMATCH, requestPath);
+        exchange.endExchange();
+        return false;
+    }
+
+    private static boolean matchesKey(HttpServerExchange exchange, ApiKey rule, boolean hashed) {
+        String supplied = exchange.getRequestHeaders().getFirst(rule.getHeaderName());
+        String expected = rule.getApiKey();
+        if (supplied == null || expected == null) return false;
+        if (!hashed) {
+            return MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8), supplied.getBytes(StandardCharsets.UTF_8));
+        }
+        try {
+            return HashUtil.validatePassword(supplied.toCharArray(), expected);
+        } catch (Exception e) {
+            logger.error("API key verification failed ({})", e.getClass().getSimpleName());
+            return false;
+        }
     }
 
     private boolean allowUnconfiguredPath(HttpServerExchange exchange, String requestPath) {

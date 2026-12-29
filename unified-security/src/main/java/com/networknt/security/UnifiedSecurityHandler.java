@@ -9,6 +9,7 @@ import com.networknt.handler.RequestPathValidator;
 import com.networknt.hmac.HmacAttachments;
 import com.networknt.hmac.HmacAuthenticationEvidence;
 import com.networknt.status.Status;
+import com.networknt.utility.PathPolicy;
 import com.networknt.utility.StringUtils;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
@@ -93,14 +94,48 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         if (config.isAnonymousPath(path)) {
             return null;
         }
-        if (config.getPathPrefixAuths() != null) {
-            for (UnifiedPathPrefixAuth policy : config.getPathPrefixAuths()) {
-                if (UnifiedSecurityConfig.matchesPathPrefix(path, policy.getPrefix())) {
-                    return authenticate(exchange, path, policy);
-                }
+        PolicySelection selection = selectPolicy(config, path);
+        if (selection.ambiguous()) {
+            if (logger.isWarnEnabled()) {
+                logger.warn("Rejected request due to conflicting authentication rules (raw match prefix={}, normalized match prefix={})",
+                        logPrefix(selection.raw()), logPrefix(selection.normalized()));
             }
+            return LightHttpHandler.resolveStatus(RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
         }
-        return new Status(MISSING_PATH_PREFIX_AUTH, path);
+        UnifiedPathPrefixAuth policy = selection.policy();
+        return policy == null ? new Status(MISSING_PATH_PREFIX_AUTH, path) : authenticate(exchange, path, policy);
+    }
+
+    private static String logPrefix(UnifiedPathPrefixAuth rule) {
+        return rule.getPrefix().replace('\r', ' ').replace('\n', ' ');
+    }
+
+    private record PolicySelection(UnifiedPathPrefixAuth raw, UnifiedPathPrefixAuth normalized) {
+        boolean ambiguous() {
+            // Compare rule identity. Two entries using the same scheme can require different scopes.
+            return raw != null && normalized != null && raw != normalized;
+        }
+
+        UnifiedPathPrefixAuth policy() {
+            return raw != null ? raw : normalized;
+        }
+    }
+
+    private static PolicySelection selectPolicy(UnifiedSecurityConfig config, String path) {
+        if (config.getPathPrefixAuths() == null) return new PolicySelection(null, null);
+        String normalizedPath = PathPolicy.normalizePath(path);
+        UnifiedPathPrefixAuth raw = null;
+        UnifiedPathPrefixAuth normalized = null;
+        for (UnifiedPathPrefixAuth rule : config.getPathPrefixAuths()) {
+            if (raw == null && PathPolicy.matchesPathPrefix(path, rule.getPrefix())) {
+                raw = rule;
+            }
+            if (normalized == null && PathPolicy.matchesPathPrefix(normalizedPath, PathPolicy.normalizePath(rule.getPrefix()))) {
+                normalized = rule;
+            }
+            if (raw != null && normalized != null) break;
+        }
+        return new PolicySelection(raw, normalized);
     }
 
     private Status authenticate(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy) throws Exception {
@@ -114,7 +149,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         }
 
         // Preserve Authorization precedence over API keys on mixed prefixes.
-        if (!policy.isBasic() && !policy.isJwt() && !policy.isSjwt() && !policy.isSwt()) {
+        if (!UnifiedSecurityConfig.requiresAuthorization(policy)) {
             if (policy.isApikey()) {
                 return invoke(API_KEY, ApiKeyHandler.class, handler ->
                         handler.handleRequiredApiKey(exchange, path) ? null : new Status(API_KEY_MISMATCH, path));

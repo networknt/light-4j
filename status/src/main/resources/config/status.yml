@@ -640,7 +640,7 @@ ERR10099:
   statusCode: 400
   code: ERR10099
   message: AMBIGUOUS_REQUEST_PATH
-  description: The request path must not contain dot segments.
+  description: The request path contains a dot segment or selects conflicting authentication rules after normalization.
 
 ERR10100:
   statusCode: 503
