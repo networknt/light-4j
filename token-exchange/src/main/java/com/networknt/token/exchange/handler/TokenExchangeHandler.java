@@ -57,8 +57,6 @@ import java.util.regex.Pattern;
 public class TokenExchangeHandler implements MiddlewareHandler {
     private static final Logger logger = LoggerFactory.getLogger(TokenExchangeHandler.class);
     private static final String STATUS_TOKEN_EXCHANGE_FAILED = "ERR11648";
-    private static final Pattern ALTERNATE_SEPARATOR = Pattern.compile("\\\\|%2[fF]|%5[cC]");
-    private static final Pattern REPEATED_SLASHES = Pattern.compile("/{2,}");
 
     private volatile HttpHandler next;
     private volatile Snapshot snapshot;
@@ -145,24 +143,27 @@ public class TokenExchangeHandler implements MiddlewareHandler {
         return status;
     }
 
-    private static String normalizePolicyPath(String path) {
-        if (path.indexOf('%') >= 0 || path.indexOf('\\') >= 0) {
-            path = ALTERNATE_SEPARATOR.matcher(path).replaceAll("/");
-        }
-        return path.contains("//") ? REPEATED_SLASHES.matcher(path).replaceAll("/") : path;
-    }
-
     /**
      * Client-ID based request parser.
      * Resolves schema by extracting client identity from Authorization header.
      */
     private static class ClientIdBasedRequestParser implements RequestContext.Parser {
+        private static final Pattern ALTERNATE_SEPARATOR = Pattern.compile("\\\\|%2[fF]|%5[cC]");
+        private static final Pattern REPEATED_SLASHES = Pattern.compile("/{2,}");
+
         private final HttpServerExchange exchange;
         private final TokenExchangeConfig config;
 
         private ClientIdBasedRequestParser(final HttpServerExchange exchange, final TokenExchangeConfig config) {
             this.exchange = exchange;
             this.config = config;
+        }
+
+        private static String normalizePolicyPath(String path) {
+            if (path.indexOf('%') >= 0 || path.indexOf('\\') >= 0) {
+                path = ALTERNATE_SEPARATOR.matcher(path).replaceAll("/");
+            }
+            return path.contains("//") ? REPEATED_SLASHES.matcher(path).replaceAll("/") : path;
         }
 
         @Override
