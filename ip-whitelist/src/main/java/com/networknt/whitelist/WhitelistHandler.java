@@ -61,6 +61,11 @@ public class WhitelistHandler implements MiddlewareHandler {
     @Override
     public void handleRequest(final HttpServerExchange exchange) throws Exception {
         if(logger.isDebugEnabled()) logger.debug("WhitelistHandler.handleRequest starts.");
+        WhitelistConfig config = WhitelistConfig.load(configName);
+        if (!config.isEnabled()) {
+            Handler.next(exchange, next);
+            return;
+        }
         if (RequestPathValidator.hasDotSegment(exchange)) {
             setExchangeStatus(exchange, RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
             exchange.endExchange();
@@ -69,7 +74,6 @@ public class WhitelistHandler implements MiddlewareHandler {
         InetSocketAddress peer = exchange.getSourceAddress();
         String reqPath = exchange.getRequestPath();
         if(logger.isTraceEnabled()) logger.trace("IP = {} request path = {}", peer.toString(), reqPath);
-        WhitelistConfig config = WhitelistConfig.load(configName);
         if (!isAllowed(peer.getAddress(), reqPath, config)) {
             if(logger.isTraceEnabled()) logger.trace("Invalid IP for the path");
             setExchangeStatus(exchange, INVALID_IP_FOR_PATH, peer.toString(), reqPath);
