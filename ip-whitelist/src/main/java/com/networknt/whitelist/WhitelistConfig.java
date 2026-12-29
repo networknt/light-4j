@@ -290,10 +290,19 @@ public class WhitelistConfig {
         }
     }
 
+    private static int parsePrefixLength(String length, int maxLength, String pathPrefix, String peer) {
+        int bits = Integer.parseInt(length);
+        if (bits < 0 || bits > maxLength) {
+            throw new ConfigException("Invalid CIDR prefix length in rule '" + peer + "' for whitelist path '"
+                    + pathPrefix + "'. Expected 0 through " + maxLength);
+        }
+        return bits;
+    }
+
     private void addIpV6SlashPrefix(final String pathPrefix, final String peer, final boolean deny) {
         String[] components = peer.split("\\/");
         String[] parts = components[0].split("\\:");
-        int maskLen = Integer.parseInt(components[1]);
+        int maskLen = parsePrefixLength(components[1], 128, pathPrefix, peer);
         assert parts.length == 8;
 
 
@@ -327,8 +336,8 @@ public class WhitelistConfig {
     private void addIpV4SlashPrefix(final String pathPrefix, final String peer, final boolean deny) {
         String[] components = peer.split("\\/");
         String[] parts = components[0].split("\\.");
-        int maskLen = Integer.parseInt(components[1]);
-        final int mask = Bits.intBitMask(32 - maskLen, 31);
+        int maskLen = parsePrefixLength(components[1], 32, pathPrefix, peer);
+        final int mask = maskLen == 0 ? 0 : Bits.intBitMask(32 - maskLen, 31);
         int prefix = 0;
         for (int i = 0; i < 4; ++i) {
             prefix <<= 8;
