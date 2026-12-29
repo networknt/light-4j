@@ -449,6 +449,29 @@ public class DefaultConfigLoader implements IConfigLoader{
         }
     }
 
+    // A YAML mapping separator is followed by whitespace or the end of the line.
+    // Keep compact key:value entries in known maps, but treat e.g. "- host:port" as a scalar.
+    private static int mappingSeparator(String line, boolean allowCompact) {
+        int depth = 0;
+        int firstColon = -1;
+        for (int i = 0; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (line.startsWith("${", i)) {
+                depth++;
+            } else if (ch == '}' && depth > 0) {
+                depth--;
+            } else if (ch == ':' && depth == 0) {
+                if (i + 1 == line.length() || Character.isWhitespace(line.charAt(i + 1))) {
+                    return i;
+                }
+                if (firstColon < 0) {
+                    firstColon = i;
+                }
+            }
+        }
+        return allowCompact ? firstColon : -1;
+    }
+
     private Object processNestedString(String str) {
         String[] strArray = str.split("\n");
         int level = getLeadingSpaces(strArray[1]);
@@ -466,7 +489,7 @@ public class DefaultConfigLoader implements IConfigLoader{
                    }
                    if(strArray[i].length()==3) {
                        isSameLevel = false;
-                   } else if (strArray[i].contains(":")) {
+                   } else if (mappingSeparator(strArray[i], false) >= 0) {
                        isSameLevel = false;
                        temp.append("\n").append(strArray[i].replaceFirst("-", " "));
                    } else {
@@ -486,17 +509,19 @@ public class DefaultConfigLoader implements IConfigLoader{
             String lastKey = "";
             for(int i=1; i< strArray.length; i++) {
                 if(getLeadingSpaces(strArray[i])==level) {
-                    String[] keyValue = strArray[i].split(":");
-                    String key = keyValue[0].stripLeading();
                     if(!isSameLevel) {
                         resMap.put(lastKey, processNestedString(temp.toString()));
                         temp = new StringBuilder();
                         isSameLevel = true;
                     }
-                    if(keyValue.length==2) {
-                        resMap.put(key, keyValue[1].stripLeading());
+                    String line = strArray[i].stripLeading();
+                    int separator = mappingSeparator(line, true);
+                    if (separator < 0) {
+                        lastKey = line;
+                    } else if (separator == line.length() - 1) {
+                        lastKey = line.substring(0, separator);
                     } else {
-                        lastKey = key;
+                        resMap.put(line.substring(0, separator), line.substring(separator + 1).stripLeading());
                     }
                 } else {
                     isSameLevel = false;

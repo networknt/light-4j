@@ -74,6 +74,39 @@ public class DefaultConfigLoaderTest {
     }
 
     @Test
+    void preservesColonsInNestedMappingsAndListItems() throws Exception {
+        Map<String, Object> configs = new HashMap<>();
+        configs.put("routes", """
+
+                  /payments/internal: ${internal.auth:jwt_bearer}
+                  /payments: basic
+                  https://host:8443/token: db:5432
+                  db:5432: true
+                  ${key:default}: 8080
+                  compact:value
+                """);
+        configs.put("targets", """
+
+                  - https://host/token
+                  - db:5432
+                  - ${url:https://host/token}
+                  - ${key: default}: https://host/token
+                    db:5432: ${port:5432}
+                """);
+        Method method = DefaultConfigLoader.class.getDeclaredMethod("processNestedMap", Map.class);
+        method.setAccessible(true);
+        method.invoke(configLoader, configs);
+
+        var routes = (Map<?, ?>) configs.get("routes");
+        Assertions.assertEquals(List.of("/payments/internal", "/payments", "https://host:8443/token",
+                "db:5432", "${key:default}", "compact"), List.copyOf(routes.keySet()));
+        Assertions.assertEquals(List.of("${internal.auth:jwt_bearer}", "basic", "db:5432", "true", "8080", "value"),
+                List.copyOf(routes.values()));
+        Assertions.assertEquals(List.of("https://host/token", "db:5432", "${url:https://host/token}",
+                Map.of("${key: default}", "https://host/token", "db:5432", "${port:5432}")), configs.get("targets"));
+    }
+
+    @Test
     public void testProcessNestedMap() throws Exception {
         Map<String, Object> map = new HashMap<>();
         map.put("test1",
