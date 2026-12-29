@@ -66,6 +66,25 @@ public class TokenExchangeService {
         if (tokenSchema == null) {
             throw new IllegalArgumentException("Token schema '" + parsedContext.schemaKey() + "' does not exist");
         }
+        final var request = tokenSchema.getTokenRequest();
+        final SharedVariableSchema sharedVariables;
+        if (VariableResolver.usesRequestContext(request.getHeaders())
+                || VariableResolver.usesRequestContext(request.getBody())) {
+            // Only the configured defaults are shared. Provider results belong to this caller.
+            sharedVariables = new SharedVariableSchema();
+            sharedVariables.getVariables().putAll(tokenSchema.getSharedVariables().getVariables());
+            refreshToken(tokenSchema, sharedVariables, parsedContext);
+        } else {
+            sharedVariables = cachedVariables(tokenSchema, parsedContext);
+        }
+
+        var update = tokenSchema.getTokenUpdate();
+        var resultMap = this.createResultMap(update, sharedVariables, parsedContext);
+        incomingContext.updateRequest(resultMap);
+    }
+
+    private SharedVariableSchema cachedVariables(TokenSchema tokenSchema, RequestContext parsedContext)
+            throws InterruptedException {
         final var sharedVariables = tokenSchema.getSharedVariables();
         if (isTokenExpired(tokenSchema)) {
             LOG.debug("Cached token is expired. Requesting a new token.");
@@ -73,10 +92,7 @@ public class TokenExchangeService {
         } else {
             LOG.debug("Using cached token.");
         }
-
-        var update = tokenSchema.getTokenUpdate();
-        var resultMap = this.createResultMap(update, sharedVariables, parsedContext);
-        incomingContext.updateRequest(resultMap);
+        return sharedVariables;
     }
 
     /**
@@ -138,7 +154,7 @@ public class TokenExchangeService {
 
     /**
      * Refreshes the token by making a request to the token service.
-     * This method should only be called within a lock to ensure thread safety.
+     * Shared variables require the schema lock. Request-local variables need no lock.
      */
     private void refreshToken(
             final TokenSchema schema,

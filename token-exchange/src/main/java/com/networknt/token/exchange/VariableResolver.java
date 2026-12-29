@@ -38,6 +38,19 @@ public final class VariableResolver {
         // Utility class
     }
 
+    static boolean usesRequestContext(Map<String, String> templates) {
+        if (templates == null) {
+            return false;
+        }
+        for (String value : templates.values()) {
+            if (value != null && VARIABLE_PATTERN.matcher(value).results()
+                    .anyMatch(match -> match.group(1).startsWith(REQUEST_PREFIX))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * Resolves variable references in a string using the provided variables map.
      *
