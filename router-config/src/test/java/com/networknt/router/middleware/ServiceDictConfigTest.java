@@ -112,4 +112,39 @@ public class ServiceDictConfigTest {
             cache.clearConfigCache(name);
         }
     }
+
+    @Test
+    void jsonUsesLastInterleavedMethodVariantWithoutMovingThePrefix() {
+        String name = "serviceDictJsonInterleaved";
+        Config cache = Config.getInstance();
+        try {
+            String routes = """
+                    {"/Orders@get":"first","/Orders@GET":"second","/Orders@get":"last"}
+                    """;
+            cache.putInConfigCache(name, Map.of("mapping", routes));
+            Map<String, String> mapping = ServiceDictConfig.load(name).getMapping();
+            Assertions.assertEquals("last", HandlerUtils.findServiceEntry("get /Orders", mapping)[1]);
+
+            String overlapping = """
+                    {"/Orders@get":"first","/Orders/new@get":"new","/Orders@GET":"second","/Orders@get":"last"}
+                    """;
+            cache.putInConfigCache(name, Map.of("mapping", overlapping));
+            mapping = ServiceDictConfig.load(name).getMapping();
+            Assertions.assertEquals("last", HandlerUtils.findServiceEntry("get /Orders/new", mapping)[1]);
+        } finally {
+            cache.clearConfigCache(name);
+        }
+    }
+
+    @Test
+    void jsonDoesNotCoerceNumericServiceIdsToStrings() {
+        String name = "serviceDictNumericId";
+        Config cache = Config.getInstance();
+        try {
+            cache.putInConfigCache(name, Map.of("mapping", "{\"/Orders@get\":123}"));
+            Assertions.assertThrows(ConfigException.class, () -> ServiceDictConfig.load(name));
+        } finally {
+            cache.clearConfigCache(name);
+        }
+    }
 }
