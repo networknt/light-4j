@@ -299,11 +299,16 @@ public class TokenExchangeConfig {
         if (value instanceof Map) {
             final var pathMappings = new LinkedHashMap<String, AuthType>();
             for (final var entry : ((Map<String, Object>) value).entrySet()) {
+                final var prefix = entry.getKey();
+                if (prefix == null || prefix.isBlank()) {
+                    logger.warn("Skipping blank prefix in pathAuthMappings. Use '/' to match all paths.");
+                    continue;
+                }
                 final var authType = parseAuthType(entry.getValue());
                 if (authType != null) {
-                    pathMappings.put(entry.getKey(), authType);
+                    pathMappings.put(prefix, authType);
                 } else if (entry.getValue() instanceof String) {
-                    logger.warn("Skipping blank auth type for path {}", entry.getKey());
+                    logger.warn("Skipping blank auth type for path {}", prefix);
                 }
             }
             setPathAuthMappings(pathMappings);

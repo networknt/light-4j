@@ -91,7 +91,7 @@ class TokenExchangeConfigTest {
 
     @Test
     void usesDefaultWhenNoSegmentMatches() {
-        var config = load(Map.of("pathAuthMappings", Map.of("", "basic", "/pay", "basic"),
+        var config = load(Map.of("pathAuthMappings", Map.of("/pay", "basic"),
                 "defaultAuthType", "jwt_bearer"));
         assertEquals(AuthType.JWT_BEARER, config.resolveAuthTypeFromPath("/payments"));
         assertEquals(AuthType.JWT_BEARER, config.resolveAuthTypeFromPath("/other"));
@@ -116,6 +116,12 @@ class TokenExchangeConfigTest {
     @Test
     void acceptsEmptyDefault() {
         assertNull(load(Map.of("defaultAuthType", "")).getDefaultAuthType());
+    }
+
+    @Test
+    void skipsBlankPrefixesWhenLoadingMappings() {
+        var config = load(Map.of("pathAuthMappings", Map.of("", "basic", "  ", "basic", "/", "jwt_bearer")));
+        assertEquals(Map.of("/", AuthType.JWT_BEARER), config.getPathAuthMappings());
     }
 
     @Test
