@@ -35,7 +35,6 @@ import org.slf4j.LoggerFactory;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Pattern;
 
 /**
  * Token Exchange Handler that exchanges an incoming JWT token for a new token
@@ -133,12 +132,12 @@ public class TokenExchangeHandler implements MiddlewareHandler {
     }
 
     private static Status exchangeFailure(String reason) {
-        Status status = new Status(STATUS_TOKEN_EXCHANGE_FAILED, reason);
-        // ERR11648 defaults to 400. This handler's contract is 401.
-        if (status.getStatusCode() == 0) {
+        if (!Status.getConfig().containsKey(STATUS_TOKEN_EXCHANGE_FAILED)) {
             return new Status(401, STATUS_TOKEN_EXCHANGE_FAILED, "TOKEN_EXCHANGE_FAILED",
                     "Token exchange failed " + reason + ".");
         }
+        // ERR11648 defaults to 400. This handler's contract is 401.
+        Status status = new Status(STATUS_TOKEN_EXCHANGE_FAILED, reason);
         status.setStatusCode(401);
         return status;
     }
@@ -148,22 +147,12 @@ public class TokenExchangeHandler implements MiddlewareHandler {
      * Resolves schema by extracting client identity from Authorization header.
      */
     private static class ClientIdBasedRequestParser implements RequestContext.Parser {
-        private static final Pattern ALTERNATE_SEPARATOR = Pattern.compile("\\\\|%2[fF]|%5[cC]");
-        private static final Pattern REPEATED_SLASHES = Pattern.compile("/{2,}");
-
         private final HttpServerExchange exchange;
         private final TokenExchangeConfig config;
 
         private ClientIdBasedRequestParser(final HttpServerExchange exchange, final TokenExchangeConfig config) {
             this.exchange = exchange;
             this.config = config;
-        }
-
-        private static String normalizePolicyPath(String path) {
-            if (path.indexOf('%') >= 0 || path.indexOf('\\') >= 0) {
-                path = ALTERNATE_SEPARATOR.matcher(path).replaceAll("/");
-            }
-            return path.contains("//") ? REPEATED_SLASHES.matcher(path).replaceAll("/") : path;
         }
 
         @Override
@@ -178,7 +167,7 @@ public class TokenExchangeHandler implements MiddlewareHandler {
             String path = exchange.getRequestPath();
 
             // Normalize only for policy lookup. Keep the original path for templates and downstream handlers.
-            AuthType authType = config.resolveAuthTypeFromPath(normalizePolicyPath(path));
+            AuthType authType = config.resolveAuthTypeFromPath(path);
             if (authType == null) {
                 logger.warn("No auth type resolved for path: {}", path);
                 return null;

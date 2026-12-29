@@ -231,8 +231,9 @@ public class TokenExchangeConfig {
             return defaultAuthType;
         }
 
+        String policyPath = PathPolicy.normalizePath(requestPath);
         for (final var entry : pathAuthMappings.entrySet()) {
-            if (PathPolicy.matchesPathPrefix(requestPath, entry.getKey())) {
+            if (PathPolicy.matchesPathPrefix(policyPath, entry.getKey())) {
                 return entry.getValue();
             }
         }
@@ -365,12 +366,22 @@ public class TokenExchangeConfig {
                 }
                 final var authType = parseAuthType(entry.getValue());
                 if (authType != null) {
-                    pathMappings.put(prefix, authType);
+                    addPathMapping(pathMappings, prefix, authType);
                 } else if (entry.getValue() instanceof String) {
                     logger.warn("Skipping blank auth type for path {}", prefix);
                 }
             }
             setPathAuthMappings(pathMappings);
+        }
+    }
+
+    private static void addPathMapping(Map<String, AuthType> mappings, String prefix, AuthType authType) {
+        String normalized = PathPolicy.normalizePath(prefix);
+        if (normalized.isBlank()) {
+            throw new IllegalArgumentException("Empty pathAuthMappings prefix after normalization");
+        }
+        if (mappings.putIfAbsent(normalized, authType) != null) {
+            throw new IllegalArgumentException("Duplicate pathAuthMappings prefix after normalization: " + normalized);
         }
     }
 

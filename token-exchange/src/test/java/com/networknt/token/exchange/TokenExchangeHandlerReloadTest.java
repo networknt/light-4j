@@ -86,7 +86,7 @@ class TokenExchangeHandlerReloadTest {
 
     @Test
     void providerFailureAfterReloadStopsTheChain() throws Exception {
-        assertProviderFailure();
+        assertProviderFailure("TOKEN_EXCHANGE_FAILED", "Token exchange failed with provider HTTP 503.", "ERROR");
     }
 
     @Test
@@ -94,7 +94,7 @@ class TokenExchangeHandlerReloadTest {
         var catalog = Status.getConfig();
         var saved = catalog.remove("ERR11648");
         try {
-            assertProviderFailure();
+            assertProviderFailure("TOKEN_EXCHANGE_FAILED", "Token exchange failed with provider HTTP 503.", "ERROR");
         } finally {
             if (saved != null) {
                 catalog.put("ERR11648", saved);
@@ -102,7 +102,23 @@ class TokenExchangeHandlerReloadTest {
         }
     }
 
-    private void assertProviderFailure() throws Exception {
+    @Test
+    void providerFailurePreservesCatalogTextWithoutStatusCode() throws Exception {
+        var catalog = Status.getConfig();
+        var saved = catalog.put("ERR11648", Map.of("message", "CUSTOM_FAILURE",
+                "description", "Custom %s", "severity", "WARN"));
+        try {
+            assertProviderFailure("CUSTOM_FAILURE", "Custom with provider HTTP 503", "WARN");
+        } finally {
+            if (saved == null) {
+                catalog.remove("ERR11648");
+            } else {
+                catalog.put("ERR11648", saved);
+            }
+        }
+    }
+
+    private void assertProviderFailure(String message, String description, String severity) throws Exception {
         assertEquals("initial", exchange("first"));
         var calls = new AtomicInteger();
         var provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -123,13 +139,28 @@ class TokenExchangeHandlerReloadTest {
             assertEquals(1, calls.get());
             assertEquals(401, response.statusCode());
             assertTrue(response.body().contains("ERR11648"), response.body());
-            assertTrue(response.body().contains("TOKEN_EXCHANGE_FAILED"), response.body());
-            assertTrue(response.body().contains("HTTP 503"), response.body());
-            assertTrue(response.body().contains("\"ERROR\""), response.body());
+            assertTrue(response.body().contains(message), response.body());
+            assertTrue(response.body().contains(description), response.body());
+            assertTrue(response.body().contains(severity), response.body());
             assertEquals(1, forwarded.get(), "Only the request before reload should reach the next handler");
         } finally {
             provider.stop(0);
         }
+    }
+
+    @Test
+    void duplicateNormalizedPrefixesKeepActiveConfigurationOnReload() throws Exception {
+        assertEquals("initial", exchange("first"));
+        reload(Map.of("/first", "BASIC", "//first", "JWT_BEARER"), Map.of("first", "one"), Map.of("one", schema("bad")));
+        assertEquals("initial", exchange("first"));
+    }
+
+    @Test
+    void pathParametersAreRemovedOnlyForPolicyLookup() throws Exception {
+        reload(Map.of("/files/private", "BASIC"), Map.of("first", "one"), Map.of("one", schema("!ref(request.path)")));
+        String path = "/files%3Bv=1%2Fprivate/x";
+        // Undertow decodes the semicolon in getRequestPath() but leaves the encoded slash.
+        assertEquals("/files;v=1%2Fprivate/x", sendPath(path, basic("first")).body());
     }
 
     @Test
