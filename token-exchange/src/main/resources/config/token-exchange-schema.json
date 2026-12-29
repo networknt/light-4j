@@ -256,7 +256,7 @@
     },
     "pathAuthMappings" : {
       "type" : "object",
-      "description" : "Maps path prefixes to authentication types.\nThis determines how to extract client identity from the Authorization header.",
+      "description" : "The first matching path prefix determines how to extract client identity from the Authorization header.\nPrefixes match whole path segments. Use / for all paths. A trailing slash is significant.",
       "additionalProperties" : {
         "type" : "object"
       }

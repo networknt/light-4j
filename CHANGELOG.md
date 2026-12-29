@@ -32,6 +32,8 @@
 
 - `PathTemplateMatcher.get()` now accepts paths with or without a leading slash. In `handler.yml`, a duplicate route starting with `/` now logs a startup warning and keeps the first chain. A duplicate without the leading slash still stops startup. See [#2890](https://github.com/networknt/light-4j/pull/2890).
 
+- Token exchange now matches `pathAuthMappings` on whole path segments. The first matching entry still wins. **Before upgrading**, add explicit mappings for paths that relied on partial matches. For example, `/pay` covers `/pay` and `/pay/x` but no longer covers `/payments`. A trailing slash in `/pay/` remains significant. Blank prefixes are ignored. Use `/` last as a catch-all. See [#2968](https://github.com/networknt/light-4j/issues/2968).
+
 - Token exchange preserves path prefix order through Config Server JSON loading and config key injection. Blank default auth types are treated as unset, blank path mappings are skipped with a warning, and surrounding whitespace is trimmed. Auth type, request header and shared config environment variable lookups use locale-independent casing.
   **Before upgrading**, review overlapping paths. The first configured match wins, so list the most specific path first.
 
