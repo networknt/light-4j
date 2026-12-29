@@ -177,7 +177,7 @@ public class ApiKeyConfig {
                             pathPrefixAuths = populatePathPrefixAuths(values, enabled);
                         } catch (ConfigException e) {
                             throw e;
-                        } catch (Exception e) {
+                        } catch (Exception _) {
                             throw new ConfigException("could not parse the pathPrefixAuth json with a list of string and object.");
                         }
                     } else {
