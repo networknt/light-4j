@@ -74,6 +74,11 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
         return config.isEnableVerifySwt();
     }
 
+    static void removeSwtCredentials(HeaderMap headers, SecurityConfig settings) {
+        headers.remove(settings.getSwtClientIdHeader());
+        headers.remove(settings.getSwtClientSecretHeader());
+    }
+
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
         if (RequestPathValidator.hasDotSegment(exchange)) {
@@ -87,11 +92,12 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
 
         String reqPath = exchange.getRequestPath();
 
-        // if request path is in the skipPathPrefixes in the config, call the next handler directly to skip the security check.
-        if (config.getSkipPathPrefixes() != null && config.getSkipPathPrefixes().stream()
+        SecurityConfig settings = config;
+        if (settings.getSkipPathPrefixes() != null && settings.getSkipPathPrefixes().stream()
                 .anyMatch(prefix -> UnifiedSecurityConfig.matchesPathPrefix(reqPath, prefix))) {
             if(logger.isTraceEnabled())
                 logger.trace("Skip request path base on skipPathPrefixes for " + reqPath);
+            removeSwtCredentials(exchange.getRequestHeaders(), settings);
             Handler.next(exchange, next);
             if (logger.isDebugEnabled())
                 logger.debug("SwtVerifyHandler.handleRequest ends.");
@@ -173,13 +179,11 @@ public abstract class AbstractSwtVerifyHandler extends UndertowVerifyHandler imp
                     List<String> secondaryScopes = new ArrayList<>();
                     Status status = this.hasValidSecondaryScopes(exchange, scopeSwt, secondaryScopes, reqPath, jwkServiceIds, auditInfo);
                     if(status != null) return status;
-                    headerMap.remove(idHeader);
-                    headerMap.remove(secretHeader);
+                    removeSwtCredentials(headerMap, settings);
                     status = this.hasValidScope(exchange, scopeHeader, secondaryScopes, tokenInfo, getSpecScopes(exchange, auditInfo));
                     if(status != null) return status;
                 }
-                headerMap.remove(idHeader);
-                headerMap.remove(secretHeader);
+                removeSwtCredentials(headerMap, settings);
                 Map<String, String> mappings = config.getPassThroughClaims();
                 if (mappings != null) {
                     // Clear client values before writing any claims that share a destination header.

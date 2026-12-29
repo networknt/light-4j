@@ -358,6 +358,37 @@ class UnifiedSecurityPolicyTest {
         assertNull(verifiedBy);
     }
 
+    @ParameterizedTest
+    @CsvSource({"X-Key, X-Secret", "X-Client, X-Key"})
+    void authenticatesSharedApiKeyBeforeRemovingSwtHeaders(String idHeader, String secretHeader) throws Exception {
+        Config cache = Config.getInstance();
+        var original = SecurityConfig.load().getMappedConfig();
+        var settings = new HashMap<>(original);
+        settings.put("swtClientIdHeader", idHeader);
+        settings.put("swtClientSecretHeader", secretHeader);
+        try {
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, settings);
+            unified.setNext(exchange -> {
+                var headers = exchange.getRequestHeaders();
+                assertNull(headers.getFirst(idHeader));
+                assertNull(headers.getFirst(secretHeader));
+                exchange.setStatusCode(204);
+            });
+            String response = sendRaw(exchange -> {
+                var headers = exchange.getRequestHeaders();
+                headers.put(new HttpString(idHeader), "client");
+                headers.put(new HttpString(secretHeader), "secret");
+                headers.put(new HttpString("X-Key"), "fixture");
+                unified.handleRequest(exchange);
+            }, "/apikey");
+            assertTrue(response.startsWith("HTTP/1.1 204"), response);
+        } finally {
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, original);
+        }
+    }
+
     @Test
     void explicitApiKeyRejectionCannotBecomeSuccess() throws Exception {
         handlers.put("apikey", new ApiKeyHandler("policy-apikey") {
@@ -416,8 +447,17 @@ class UnifiedSecurityPolicyTest {
             cache.putInConfigCache(SecurityConfig.CONFIG_NAME, settings);
             var handler = (AbstractSwtVerifyHandler) handlers.get("swt");
             var calls = new AtomicInteger();
-            handler.setNext(exchange -> calls.incrementAndGet());
-            handler.handleRequest(request(path, SWT));
+            handler.setNext(exchange -> {
+                assertNull(exchange.getRequestHeaders().getFirst("swt-client"));
+                assertNull(exchange.getRequestHeaders().getFirst("swt-secret"));
+                calls.incrementAndGet();
+            });
+            var exchange = request(path, SWT);
+            if (skip) {
+                exchange.getRequestHeaders().put(new HttpString("swt-client"), "client");
+                exchange.getRequestHeaders().put(new HttpString("swt-secret"), "secret");
+            }
+            handler.handleRequest(exchange);
             assertEquals(1, calls.get());
             assertEquals(skip ? null : "swt", verifiedBy);
         } finally {
@@ -458,6 +498,17 @@ class UnifiedSecurityPolicyTest {
     @CsvSource({"jwt/public,false", "basic,false", "apikey,false", "jwt,false", "jwt,true",
             "sjwt,false", "sjwt,true", "swt,false", "swt,true"})
     void onlyVerifiedClaimsReachTheNextHandler(String path, boolean camelCaseFirst) throws Exception {
+        checkForwardedHeaders(path, camelCaseFirst, false);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"jwt", "swt"})
+    void verifiedClaimsCanReuseSwtHeaderNames(String path) throws Exception {
+        checkForwardedHeaders(path, false, true);
+    }
+
+    private void checkForwardedHeaders(String path, boolean camelCaseFirst, boolean sharedNames) throws Exception {
+        boolean forwardDuringScopeLookup = path.equals("jwt") && !sharedNames;
         var oldJwt = AbstractJwtVerifyHandler.jwtVerifier;
         var oldSwt = AbstractSwtVerifyHandler.swtVerifier;
         var oldJwtConfig = AbstractJwtVerifyHandler.config;
@@ -465,11 +516,11 @@ class UnifiedSecurityPolicyTest {
         Config cache = Config.getInstance();
         Map<String, Object> original = SecurityConfig.load().getMappedConfig();
         Map<String, Object> settings = new HashMap<>(original);
-        settings.put("enableVerifyScope", false);
+        settings.put("enableVerifyScope", forwardDuringScopeLookup);
         settings.put("enableVerifyJwt", true);
         settings.put("enableVerifySwt", true);
-        settings.put("swtClientIdHeader", "X-Client-Id");
-        settings.put("swtClientSecretHeader", "X-Client-Secret");
+        settings.put("swtClientIdHeader", sharedNames ? "X-Identity" : "X-Client-Id");
+        settings.put("swtClientSecretHeader", sharedNames ? "X-Issuer" : "X-Client-Secret");
         Map<String, String> mappings = new LinkedHashMap<>();
         mappings.put("iss", "X-Issuer");
         mappings.put(camelCaseFirst ? "clientId" : "client_id", "X-Identity");
@@ -496,15 +547,31 @@ class UnifiedSecurityPolicyTest {
                 @Override
                 public Result<TokenInfo> verifySwt(String token, String requestPath, List<String> ids,
                                                    String clientId, String clientSecret) {
+                    assertEquals(sharedNames ? null : "client", clientId);
+                    assertEquals(sharedNames ? null : "secret", clientSecret);
                     TokenInfo info = new TokenInfo();
                     info.setIss("verified");
                     info.setClientId("swt-client");
                     return Success.of(info);
                 }
             };
-            handlers.put("jwt", new AbstractJwtVerifyHandler() {
+            var scopeCalls = new AtomicInteger();
+            var jwt = new AbstractJwtVerifyHandler() {
                 public boolean isSkipAuth(HttpServerExchange exchange) { return false; }
+
+                @Override
+                public List<String> getSpecScopes(HttpServerExchange exchange, Map<String, Object> audit) throws Exception {
+                    // Some handlers forward immediately when there is no matching operation.
+                    Handler.next(exchange, getNext());
+                    return null;
+                }
+            };
+            jwt.setNext(next -> {
+                assertNull(next.getRequestHeaders().getFirst("X-Client-Secret"));
+                assertNull(next.getRequestHeaders().getFirst("X-Client-Id"));
+                scopeCalls.incrementAndGet();
             });
+            handlers.put("jwt", jwt);
             handlers.put("sjwt", handlers.get("jwt"));
             handlers.put("swt", new AbstractSwtVerifyHandler() {
                 public List<String> getSpecScopes(HttpServerExchange exchange, Map<String, Object> audit) {
@@ -518,13 +585,23 @@ class UnifiedSecurityPolicyTest {
             headers.put(new HttpString("x-identity"), "forged");
             headers.put(new HttpString("X-Unmapped"), "forged");
             headers.put(new HttpString("X-Other"), "keep");
+            if (!sharedNames) {
+                headers.put(new HttpString("X-Client-Id"), "client");
+                headers.put(new HttpString("X-Client-Secret"), "secret");
+            }
             AtomicInteger calls = new AtomicInteger();
-            unified.setNext(next -> calls.incrementAndGet());
+            unified.setNext(next -> {
+                assertNull(next.getRequestHeaders().getFirst("X-Client-Id"));
+                assertNull(next.getRequestHeaders().getFirst("X-Client-Secret"));
+                calls.incrementAndGet();
+            });
             unified.handleRequest(exchange);
+            assertEquals(forwardDuringScopeLookup ? 1 : 0, scopeCalls.get());
             assertEquals(1, calls.get());
             assertNull(headers.getFirst("X-Unmapped"));
             assertEquals("keep", headers.getFirst("X-Other"));
             if (List.of("jwt", "sjwt", "swt").contains(path)) {
+                assertNotNull(headers.get("X-Issuer"));
                 assertEquals(List.of("verified"), List.copyOf(headers.get("X-Issuer")));
                 assertEquals(path.equals("swt") ? "swt-client" : "jwt-client", headers.getFirst("X-Identity"));
             } else {

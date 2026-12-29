@@ -81,7 +81,8 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         UnifiedSecurityConfig config = UnifiedSecurityConfig.load();
         String path = exchange.getRequestPath();
         // These headers belong to verified claims, even when the selected policy needs no token.
-        var claims = SecurityConfig.load().getPassThroughClaims();
+        SecurityConfig security = SecurityConfig.load();
+        var claims = security.getPassThroughClaims();
         if (claims != null) {
             for (String header : claims.values()) {
                 exchange.getRequestHeaders().remove(header);
@@ -92,6 +93,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
             return LightHttpHandler.resolveStatus(RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
         }
         if (config.isAnonymousPath(path)) {
+            AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
             return null;
         }
         PolicySelection selection = selectPolicy(config, path);
@@ -103,7 +105,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
             return LightHttpHandler.resolveStatus(RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
         }
         UnifiedPathPrefixAuth policy = selection.policy();
-        return policy == null ? new Status(MISSING_PATH_PREFIX_AUTH, path) : authenticate(exchange, path, policy);
+        return policy == null ? new Status(MISSING_PATH_PREFIX_AUTH, path) : authenticate(exchange, path, policy, security);
     }
 
     private static String logPrefix(UnifiedPathPrefixAuth rule) {
@@ -138,7 +140,8 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         return new PolicySelection(raw, normalized);
     }
 
-    private Status authenticate(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy) throws Exception {
+    private Status authenticate(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy,
+                                SecurityConfig security) throws Exception {
         if (policy.getHmacProfile() != null) {
             HmacAuthenticationEvidence evidence = exchange.getAttachment(HmacAttachments.AUTHENTICATION_EVIDENCE);
             if (evidence == null || !evidence.matches(policy.getPrefix(), policy.getHmacProfile(), path)) {
@@ -149,14 +152,24 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         }
 
         // Preserve Authorization precedence over API keys on mixed prefixes.
-        if (!UnifiedSecurityConfig.requiresAuthorization(policy)) {
-            if (policy.isApikey()) {
-                return invoke(API_KEY, ApiKeyHandler.class, handler ->
-                        handler.handleRequiredApiKey(exchange, path) ? null : new Status(API_KEY_MISMATCH, path));
-            }
-            return policy.getHmacProfile() != null ? null : new Status(MISSING_PATH_PREFIX_AUTH, path);
+        if (UnifiedSecurityConfig.requiresAuthorization(policy)) {
+            return authenticateWithAuthorization(exchange, path, policy, security);
         }
 
+        // The API key can share a header with either SWT credential.
+        Status status = null;
+        if (policy.isApikey()) {
+            status = invoke(API_KEY, ApiKeyHandler.class, handler ->
+                    handler.handleRequiredApiKey(exchange, path) ? null : new Status(API_KEY_MISMATCH, path));
+        } else if (policy.getHmacProfile() == null) {
+            status = new Status(MISSING_PATH_PREFIX_AUTH, path);
+        }
+        AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
+        return status;
+    }
+
+    private Status authenticateWithAuthorization(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy,
+                                                 SecurityConfig security) throws Exception {
         String authorization = exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION);
         if (authorization == null) {
             if (policy.isBasic()) {
@@ -175,28 +188,43 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         }
         String scheme = authorization.substring(0, separator);
         if (BASIC_PREFIX.equalsIgnoreCase(scheme) && policy.isBasic()) {
+            AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
             return invoke(BASIC, BasicAuthHandler.class, handler ->
                     handler.handleBasicAuth(exchange, path, authorization) ? null
                             : new Status(INVALID_AUTHORIZATION_HEADER, BASIC_PREFIX));
         }
         if (BEARER_PREFIX.equalsIgnoreCase(scheme)) {
-            if (StringUtils.isJwtToken(token)) {
-                if (policy.isJwt() || policy.isSjwt()) {
-                    // Concrete handlers can override isEnabled() and read the inherited config directly.
-                    JwtVerifier jwtVerifier = AbstractJwtVerifyHandler.currentVerifier();
-                    if (jwtVerifier == null) return new Status(AbstractJwtVerifyHandler.VERIFIER_UNAVAILABLE);
-                    boolean simple = policy.isSjwt() && (!policy.isJwt()
-                            || !jwtVerifier.isScopeInJwt(token, policy.getPrefix()));
-                    return invoke(simple ? SJWT : JWT, AbstractJwtVerifyHandler.class, handler ->
-                            handler.handleJwt(exchange, policy.getPrefix(), path,
-                                    simple ? policy.getSjwkServiceIds() : policy.getJwkServiceIds()));
-                }
-            } else if (policy.isSwt()) {
-                AbstractSwtVerifyHandler.currentVerifier();
-                return invoke(SWT, AbstractSwtVerifyHandler.class, handler ->
-                        handler.handleSwt(exchange, path, policy.getSwtServiceIds()));
-            }
+            return authenticateBearer(exchange, path, policy, security, token);
         }
+        return unsupportedAuthorization();
+    }
+
+    private Status authenticateBearer(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy,
+                                      SecurityConfig security, String token) throws Exception {
+        if (StringUtils.isJwtToken(token)) {
+            if (!policy.isJwt() && !policy.isSjwt()) {
+                return unsupportedAuthorization();
+            }
+            // Scope lookup can forward before handleJwt returns. Preserve claims written afterwards.
+            AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
+            // Concrete handlers can override isEnabled() and read the inherited config directly.
+            JwtVerifier jwtVerifier = AbstractJwtVerifyHandler.currentVerifier();
+            if (jwtVerifier == null) return new Status(AbstractJwtVerifyHandler.VERIFIER_UNAVAILABLE);
+            boolean simple = policy.isSjwt() && (!policy.isJwt()
+                    || !jwtVerifier.isScopeInJwt(token, policy.getPrefix()));
+            return invoke(simple ? SJWT : JWT, AbstractJwtVerifyHandler.class, handler ->
+                    handler.handleJwt(exchange, policy.getPrefix(), path,
+                            simple ? policy.getSjwkServiceIds() : policy.getJwkServiceIds()));
+        }
+        if (policy.isSwt()) {
+            AbstractSwtVerifyHandler.currentVerifier();
+            return invoke(SWT, AbstractSwtVerifyHandler.class, handler ->
+                    handler.handleSwt(exchange, path, policy.getSwtServiceIds()));
+        }
+        return unsupportedAuthorization();
+    }
+
+    private static Status unsupportedAuthorization() {
         // Never include the credential or an untrusted scheme in the error response.
         return new Status(INVALID_AUTHORIZATION_HEADER, "unsupported");
     }
