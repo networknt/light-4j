@@ -308,38 +308,54 @@ class UnifiedSecurityPolicyTest {
         assertNotNull(unified.verifyUnifiedSecurity(exchange));
     }
 
-    @Test
-    void normalizedOnlyKeyMatchPreservesRawAuthorization() throws Exception {
-        var key = Map.<String, Object>of("prefix", "/apikey/item", "apikey", true);
-        var jwt = Map.<String, Object>of("prefix", "/apikey", "jwt", true);
-        UnifiedSecurityConfig.load().setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(key, jwt)));
+    @ParameterizedTest
+    @ValueSource(strings = {"sjwt", "basic", "apikey", "jwt"})
+    void differentRawAndNormalizedRulesAreAmbiguous(String scheme) throws Exception {
+        var specific = Map.<String, Object>of("prefix", "/apikey/item", scheme, true);
+        var parent = Map.<String, Object>of("prefix", "/apikey", "jwt", true);
+        var config = UnifiedSecurityConfig.load();
+        config.setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(specific, parent)));
         var exchange = request("apikey", JWT);
         exchange.setRequestPath("/apikey/item%2Fx");
+        assertAmbiguous(exchange);
+
+        // When both views select the same first rule, its normal authentication still applies.
+        config.setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(parent, specific)));
         assertNull(unified.verifyUnifiedSecurity(exchange));
         assertEquals("jwt", verifiedBy);
-        exchange.getRequestHeaders().remove(Headers.AUTHORIZATION);
-        assertNotNull(unified.verifyUnifiedSecurity(exchange));
     }
 
     @Test
-    void earlierNormalizedAuthorizationIsNotLostAtAnApiKeyRule() throws Exception {
+    void normalizedPrefixAndRawFallbackAreAmbiguous() throws Exception {
         var jwt = Map.<String, Object>of("prefix", "/apikey//item", "jwt", true);
         var key = Map.<String, Object>of("prefix", "/apikey", "apikey", true);
         var fallback = Map.<String, Object>of("prefix", "/", "jwt", true);
         UnifiedSecurityConfig.load().setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(jwt, key, fallback)));
         var exchange = request("apikey", JWT);
         exchange.setRequestPath("//apikey/item");
-        assertNull(unified.verifyUnifiedSecurity(exchange));
-        assertEquals("jwt", verifiedBy);
+        assertAmbiguous(exchange);
     }
 
     @Test
-    void firstNormalizedNonKeyPolicyStillWins() throws Exception {
+    void conflictingNonKeyPoliciesStopTheHandlerChain() throws Exception {
         var jwt = Map.<String, Object>of("prefix", "/reports/internal", "jwt", true);
         var fallback = Map.<String, Object>of("prefix", "/", "sjwt", true);
         UnifiedSecurityConfig.load().setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(jwt, fallback)));
-        assertNull(unified.verifyUnifiedSecurity(request("reports//internal", JWT)));
-        assertEquals("jwt", verifiedBy);
+        assertAmbiguous(request("reports//internal", JWT));
+        var calls = new AtomicInteger();
+        unified.setNext(exchange -> calls.incrementAndGet());
+        String response = sendRaw("/reports//internal");
+        assertTrue(response.startsWith("HTTP/1.1 400 "), response);
+        assertTrue(response.contains("ERR10099"), response);
+        assertEquals(0, calls.get());
+    }
+
+    private void assertAmbiguous(HttpServerExchange exchange) throws Exception {
+        var result = unified.verifyUnifiedSecurity(exchange);
+        assertNotNull(result);
+        assertEquals(400, result.getStatusCode());
+        assertEquals("ERR10099", result.getCode());
+        assertNull(verifiedBy);
     }
 
     @Test
