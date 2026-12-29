@@ -451,7 +451,9 @@ class UnifiedSecurityPolicyTest {
     @ValueSource(strings = {"jwt", "sjwt"})
     void shortBearerWithTrace(String alias) throws Exception {
         handlers.put(alias, new AbstractJwtVerifyHandler() {
+            @Override
             public boolean isEnabled() { return true; }
+            @Override
             public boolean isSkipAuth(HttpServerExchange exchange) { return false; }
         });
         var logger = (Logger) AbstractJwtVerifyHandler.logger;
