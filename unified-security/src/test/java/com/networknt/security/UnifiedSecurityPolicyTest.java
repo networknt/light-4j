@@ -358,6 +358,37 @@ class UnifiedSecurityPolicyTest {
         assertNull(verifiedBy);
     }
 
+    @ParameterizedTest
+    @CsvSource({"X-Key, X-Secret", "X-Client, X-Key"})
+    void authenticatesSharedApiKeyBeforeRemovingSwtHeaders(String idHeader, String secretHeader) throws Exception {
+        Config cache = Config.getInstance();
+        var original = SecurityConfig.load().getMappedConfig();
+        var settings = new HashMap<>(original);
+        settings.put("swtClientIdHeader", idHeader);
+        settings.put("swtClientSecretHeader", secretHeader);
+        try {
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, settings);
+            unified.setNext(exchange -> {
+                var headers = exchange.getRequestHeaders();
+                assertNull(headers.getFirst(idHeader));
+                assertNull(headers.getFirst(secretHeader));
+                exchange.setStatusCode(204);
+            });
+            String response = sendRaw(exchange -> {
+                var headers = exchange.getRequestHeaders();
+                headers.put(new HttpString(idHeader), "client");
+                headers.put(new HttpString(secretHeader), "secret");
+                headers.put(new HttpString("X-Key"), "fixture");
+                unified.handleRequest(exchange);
+            }, "/apikey");
+            assertTrue(response.startsWith("HTTP/1.1 204"), response);
+        } finally {
+            cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(SecurityConfig.CONFIG_NAME, original);
+        }
+    }
+
     @Test
     void explicitApiKeyRejectionCannotBecomeSuccess() throws Exception {
         handlers.put("apikey", new ApiKeyHandler("policy-apikey") {
