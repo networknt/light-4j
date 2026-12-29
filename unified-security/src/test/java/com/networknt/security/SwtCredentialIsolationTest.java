@@ -7,6 +7,7 @@ import ch.qos.logback.core.read.ListAppender;
 import com.networknt.client.oauth.OauthHelper;
 import com.networknt.client.oauth.TokenInfo;
 import com.networknt.exception.ClientException;
+import com.networknt.handler.Handler;
 import com.networknt.httpstring.HttpStringConstants;
 import io.undertow.server.HttpServerExchange;
 import io.undertow.util.Headers;
@@ -57,6 +58,7 @@ class SwtCredentialIsolationTest {
     private final Map<String, String> received = new ConcurrentHashMap<>();
     private final CountDownLatch concurrent = new CountDownLatch(2);
     private final List<String> calls = new CopyOnWriteArrayList<>();
+    private final List<String> credentials = new CopyOnWriteArrayList<>();
     private HttpServer server;
     private AuthServerConfig shared;
 
@@ -71,6 +73,10 @@ class SwtCredentialIsolationTest {
     }
 
     private void configureClient(boolean multiple) {
+        configureClient(multiple, server.getAddress().getPort());
+    }
+
+    private void configureClient(boolean multiple, int inactivePort) {
         var endpoint = Map.of("server_url", "http://127.0.0.1:" + server.getAddress().getPort(),
                 "uri", "/introspect", "client_id", "configured", "client_secret", "default-secret");
         var settings = new HashMap<>(original);
@@ -79,7 +85,10 @@ class SwtCredentialIsolationTest {
         var keys = new HashMap<String, Object>(endpoint);
         if (multiple) {
             var inactive = new HashMap<>(endpoint);
+            inactive.put("server_url", "http://127.0.0.1:" + inactivePort);
             inactive.put("uri", "/inactive");
+            inactive.put("client_id", "inactive");
+            inactive.put("client_secret", "inactive-secret");
             var admin = new HashMap<>(endpoint);
             admin.put("uri", "/admin");
             admin.put("client_id", "admin");
@@ -107,7 +116,9 @@ class SwtCredentialIsolationTest {
             String path = exchange.getRequestURI().getPath();
             calls.add(path);
             String form = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            received.put(form, exchange.getRequestHeaders().getFirst("Authorization"));
+            String authorization = exchange.getRequestHeaders().getFirst("Authorization");
+            received.put(form, authorization);
+            credentials.add(new String(Base64.getDecoder().decode(authorization.substring("Basic ".length())), StandardCharsets.UTF_8));
             if (form.startsWith("token=parallel")) {
                 concurrent.countDown();
                 if (!concurrent.await(5, TimeUnit.SECONDS)) return;
@@ -342,6 +353,91 @@ class SwtCredentialIsolationTest {
                 () -> verifier.verifySwt("unknown", path, services, null, null));
         assertTrue(failure.getMessage().contains("missing-auth"));
         assertTrue(received.isEmpty());
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "orders-auth, inactive:inactive-secret, caller:caller-secret",
+            "inactive-auth, caller:caller-secret, configured:default-secret",
+            ", inactive:inactive-secret, configured:default-secret"
+    })
+    void onlySelectedServiceReceivesHeaderCredentials(String recipient, String first, String second) throws Exception {
+        var inactive = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        inactive.createContext("/inactive", this::introspect);
+        inactive.start();
+        var handlers = Handler.getHandlers();
+        var previousHandler = handlers.get("swt");
+        var previousVerifier = AbstractSwtVerifyHandler.swtVerifier;
+        var previousConfig = AbstractSwtVerifyHandler.config;
+        try {
+            server.removeContext("/inactive");
+            configureClient(true, inactive.getAddress().getPort());
+            var policy = new HashMap<String, Object>();
+            policy.put("prefix", "/orders");
+            policy.put("swt", true);
+            policy.put("swtServiceIds", "inactive-auth, orders-auth");
+            if (recipient != null) policy.put("swtHeaderServiceId", recipient);
+            cache.clearConfigCache(UnifiedSecurityConfig.CONFIG_NAME);
+            cache.putInConfigCache(UnifiedSecurityConfig.CONFIG_NAME, Map.of("pathPrefixAuths", List.of(policy)));
+            handlers.put("swt", new AbstractSwtVerifyHandler() {
+                @Override
+                public List<String> getSpecScopes(HttpServerExchange request, Map<String, Object> audit) {
+                    return List.of();
+                }
+            });
+            var exchange = new HttpServerExchange(null);
+            exchange.setRequestPath("/orders");
+            var headers = exchange.getRequestHeaders();
+            headers.put(Headers.AUTHORIZATION, "Bearer primary");
+            headers.put(HttpStringConstants.SCOPE_TOKEN, "Bearer secondary");
+            headers.put(new HttpString(SecurityConfig.load().getSwtClientIdHeader()), "caller");
+            headers.put(new HttpString(SecurityConfig.load().getSwtClientSecretHeader()), "caller-secret");
+
+            assertNull(new UnifiedSecurityHandler().verifyUnifiedSecurity(exchange));
+            assertEquals(List.of("/inactive", "/introspect", "/inactive", "/introspect"), calls);
+            assertEquals(List.of(first, second, first, second), credentials);
+            assertNull(exchange.getAttachment(AbstractSwtVerifyHandler.HEADER_SERVICE_ID));
+            assertConfiguredCredentials();
+        } finally {
+            inactive.stop(0);
+            if (previousHandler == null) handlers.remove("swt");
+            else handlers.put("swt", previousHandler);
+            AbstractSwtVerifyHandler.swtVerifier = previousVerifier;
+            AbstractSwtVerifyHandler.config = previousConfig;
+            cache.clearConfigCache(UnifiedSecurityConfig.CONFIG_NAME);
+        }
+    }
+
+    @Test
+    void headerRecipientMustResolveBeforeIntrospection() {
+        var ids = List.of("inactive-auth", "orders-auth");
+        configureClient(false);
+        assertThrows(ConfigException.class, () ->
+                verifier.verifySwt("primary", "/orders", ids, "caller", "secret", "orders-auth"));
+        configureClient(true);
+        assertThrows(ConfigException.class, () ->
+                verifier.verifySwt("primary", "/orders", ids, "caller", "secret", "admin-auth"));
+        assertTrue(calls.isEmpty());
+    }
+
+    @Test
+    void partialHeaderPairKeepsConfiguredCredentialsDuringFallback() {
+        configureClient(true);
+        var ids = List.of("inactive-auth", "orders-auth");
+        assertTrue(verifier.verifySwt("primary", "/orders", ids, "caller", null, "orders-auth").isSuccess());
+        assertEquals(List.of("inactive:inactive-secret", "configured:default-secret"), credentials);
+    }
+
+    @Test
+    void rejectsInvalidHeaderServiceId() {
+        for (Object recipient : List.of(" ", "other", 42, List.of("orders-auth"))) {
+            var policy = Map.<String, Object>of("prefix", "/orders", "swt", true,
+                    "swtServiceIds", "inactive-auth, orders-auth", "swtHeaderServiceId", recipient);
+            var policies = List.of(policy);
+            var error = assertThrows(ConfigException.class,
+                    () -> UnifiedSecurityConfig.populatePathPrefixAuths(policies));
+            assertTrue(error.getMessage().contains("swtHeaderServiceId"));
+        }
     }
 
     private static List<String> parseIds(Object ids) {
