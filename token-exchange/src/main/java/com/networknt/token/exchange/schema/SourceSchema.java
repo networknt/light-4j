@@ -12,9 +12,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.net.http.HttpResponse;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.TreeMap;
 
 public class SourceSchema {
 
@@ -89,7 +89,7 @@ public class SourceSchema {
     }
 
     private void writeHeadersToSharedVariables(final SharedVariableSchema sharedVariables, final HttpResponse<?> response) {
-        final var headerMap = new HashMap<String, Object>();
+        final var headerMap = new TreeMap<String, Object>(String.CASE_INSENSITIVE_ORDER);
 
         for (var header : response.headers().map().entrySet()) {
             if (!header.getValue().isEmpty()) {
@@ -149,11 +149,11 @@ public class SourceSchema {
 
         for (final var mapping : mappings) {
             final var sourceValue = sourceData.get(mapping.getSource());
-            if (sourceValue != null) {
-                final var variableName = VariableResolver.extractDestinationVariable(mapping.getDestination());
-                sharedVariables.set(variableName, sourceValue);
-                LOG.trace("Set '{}' = '{}'", variableName, sourceValue);
+            if (sourceValue == null || sourceValue instanceof String value && value.isBlank()) {
+                throw new IllegalStateException("Token provider omitted a required response value");
             }
+            final var variableName = VariableResolver.extractDestinationVariable(mapping.getDestination());
+            sharedVariables.set(variableName, sourceValue);
         }
     }
 

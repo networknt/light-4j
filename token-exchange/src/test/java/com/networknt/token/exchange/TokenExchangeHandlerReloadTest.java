@@ -17,6 +17,7 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -38,6 +39,7 @@ class TokenExchangeHandlerReloadTest {
         reload(Map.of("/first", "BASIC"), Map.of("first", "one"), Map.of("one", schema("initial")));
         var handler = new TokenExchangeHandler();
         handler.setNext(exchange -> {
+            exchange.getResponseHeaders().put(new HttpString("X-IO-Thread"), Boolean.toString(exchange.isInIoThread()));
             forwarded.incrementAndGet();
             String result = exchange.getRequestHeaders().getFirst(RESULT);
             exchange.getResponseSender().send(result == null ? "unchanged" : result);
@@ -130,6 +132,26 @@ class TokenExchangeHandlerReloadTest {
         assertThrows(IllegalArgumentException.class, () -> TokenExchangeConfig.load());
     }
 
+    @Test
+    void handlerResolvesFirstQueryValueOffTheIoThread() throws Exception {
+        reload(Map.of("/first", "BASIC"), Map.of("first", "one"), Map.of("one", schema("!ref(request.query.region)")));
+        var response = send("first", "?region=east&region=west");
+        assertEquals("east", response.body());
+        assertEquals("false", response.headers().firstValue("X-IO-Thread").orElseThrow());
+    }
+
+    @Test
+    void callerDependentSchemaCannotRotateSharedVariables() {
+        var request = Map.of("headers", Map.of("Caller", "!ref(request.header.User)"),
+                "body", Map.of("refresh_token", "!ref(sharedVariables.refreshToken)"));
+        var source = Map.of("body", List.of(Map.of("source", "refresh_token", "destination", "!ref(refreshToken)")));
+        reload(Map.of("/first", "BASIC"), Map.of("first", "one"),
+                Map.of("one", Map.of("request", request, "source", source)));
+        var error = assertThrows(IllegalArgumentException.class, TokenExchangeConfig::new);
+        assertEquals("Caller-dependent token schema one cannot reuse a provider response variable in its next request",
+                error.getMessage());
+    }
+
     private void reload(Map<String, String> paths, Map<String, String> clients, Map<String, Object> schemas) {
         cache.putInConfigCache(NAME, Map.of("enabled", true, "pathAuthMappings", paths,
                 "clientMappings", clients, "tokenSchemas", schemas));
@@ -148,8 +170,12 @@ class TokenExchangeHandlerReloadTest {
     }
 
     private HttpResponse<String> send(String clientId) throws Exception {
+        return send(clientId, "");
+    }
+
+    private HttpResponse<String> send(String clientId, String query) throws Exception {
         String credentials = Base64.getEncoder().encodeToString((clientId + ":test").getBytes(StandardCharsets.UTF_8));
-        var request = HttpRequest.newBuilder(base.resolve("/" + clientId))
+        var request = HttpRequest.newBuilder(base.resolve("/" + clientId + query))
                 .header("Authorization", "Basic " + credentials).timeout(Duration.ofSeconds(10)).build();
         try (var client = HttpClient.newHttpClient()) {
             return client.send(request, HttpResponse.BodyHandlers.ofString());

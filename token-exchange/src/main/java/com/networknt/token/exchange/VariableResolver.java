@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Utility class for resolving variable references in configuration strings.
@@ -38,17 +39,22 @@ public final class VariableResolver {
         // Utility class
     }
 
-    static boolean usesRequestContext(Map<String, String> templates) {
+    static Stream<String> references(Map<String, String> templates) {
         if (templates == null) {
-            return false;
+            return Stream.empty();
         }
-        for (String value : templates.values()) {
-            if (value != null && VARIABLE_PATTERN.matcher(value).results()
-                    .anyMatch(match -> match.group(1).startsWith(REQUEST_PREFIX))) {
-                return true;
-            }
-        }
-        return false;
+        return templates.values().stream()
+                .filter(value -> value != null && value.contains("!ref("))
+                .flatMap(value -> VARIABLE_PATTERN.matcher(value).results())
+                .map(match -> match.group(1));
+    }
+
+    static boolean usesRequestContext(Map<String, String> templates) {
+        return references(templates).anyMatch(VariableResolver::isRequestReference);
+    }
+
+    static boolean isRequestReference(String path) {
+        return path.startsWith(REQUEST_PREFIX);
     }
 
     /**
@@ -125,7 +131,7 @@ public final class VariableResolver {
      */
     private static String resolveVariablePath(final String path, final Map<String, Object> variables, final RequestContext requestContext) {
         // Handle request.* references first
-        if (path.startsWith(REQUEST_PREFIX)) {
+        if (isRequestReference(path)) {
             return resolveRequestVariable(path, requestContext);
         }
 
@@ -192,7 +198,7 @@ public final class VariableResolver {
     /**
      * Extracts the variable name from a path like "sharedVariables.accessToken".
      */
-    private static String extractVariableName(final String path) {
+    static String extractVariableName(final String path) {
         if (path.startsWith(SHARED_VARIABLES_PREFIX)) {
             return path.substring(SHARED_VARIABLES_PREFIX.length());
         }

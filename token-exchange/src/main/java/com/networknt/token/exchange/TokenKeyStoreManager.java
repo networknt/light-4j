@@ -9,22 +9,15 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.TrustManager;
 import javax.net.ssl.TrustManagerFactory;
 import java.security.*;
-import java.util.HashMap;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Caches loading keystores
  */
 public class TokenKeyStoreManager {
     private static final Logger LOG = LoggerFactory.getLogger(TokenKeyStoreManager.class);
-    private static final Map<String, KeyStore> KEY_STORE_MAP = new HashMap<>();
-
-    private void addKeyStore(final String keyStoreName, final char[] keyStorePass) {
-        if (keyStoreName == null || keyStorePass == null) {
-            throw new IllegalArgumentException("keyStoreName and keyStorePass must not be null");
-        }
-        KEY_STORE_MAP.put(keyStoreName, TlsUtil.loadKeyStore(keyStoreName, keyStorePass));
-    }
+    private final Map<String, KeyStore> keyStores = new ConcurrentHashMap<>();
 
     /**
      * Retrieve the keystore. Load keystore first if not found within the cache.
@@ -34,10 +27,7 @@ public class TokenKeyStoreManager {
      * @return - returns a keystore.
      */
     private KeyStore getKeyStore(final String keyStoreName, final char[] keyStorePass) {
-        if (!KEY_STORE_MAP.containsKey(keyStoreName)) {
-            this.addKeyStore(keyStoreName, keyStorePass);
-        }
-        return KEY_STORE_MAP.get(keyStoreName);
+        return keyStores.computeIfAbsent(keyStoreName, name -> TlsUtil.loadKeyStore(name, keyStorePass));
     }
 
     public PrivateKey getPrivateKey(final String keyStoreName, final char[] keyStorePass, final String keyAlias, final char[] keyPass) {

@@ -1,15 +1,22 @@
 package com.networknt.token.exchange;
 
+import com.networknt.client.ClientConfig;
 import com.networknt.config.Config;
+import com.networknt.token.exchange.exception.TokenRequestException;
+import com.networknt.token.exchange.schema.RequestSchema;
 import com.networknt.token.exchange.schema.TokenSchema;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import javax.net.ssl.SSLContext;
 import java.net.InetSocketAddress;
 import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
@@ -20,7 +27,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 class TokenExchangeIsolationTest {
-    private final HttpClient client = HttpClient.newHttpClient();
     private final AtomicInteger calls = new AtomicInteger();
     private final CountDownLatch arrivals = new CountDownLatch(2);
     private HttpServer provider;
@@ -37,6 +43,10 @@ class TokenExchangeIsolationTest {
                         .substring("subject=".length());
                 String caller = exchange.getRequestHeaders().getFirst("X-Caller");
                 if (caller != null) {
+                    if (exchange.getRequestHeaders().getFirst("X-Assertion") == null) {
+                        exchange.sendResponseHeaders(400, -1);
+                        return;
+                    }
                     arrivals.countDown();
                     try {
                         if (!arrivals.await(5, TimeUnit.SECONDS)) {
@@ -49,7 +59,9 @@ class TokenExchangeIsolationTest {
                     }
                     subject = caller;
                 }
-                exchange.getResponseHeaders().set("X-Issued", "issued-" + subject);
+                if (!subject.equals("missing")) {
+                    exchange.getResponseHeaders().set("X-Issued", "issued-" + subject);
+                }
                 exchange.sendResponseHeaders(200, -1);
             }
         });
@@ -60,19 +72,32 @@ class TokenExchangeIsolationTest {
     @AfterEach
     void stopProvider() {
         provider.stop(0);
-        client.close();
+        if (schema != null && schema.getTokenRequest().getHttpClient() != null) {
+            schema.getTokenRequest().getHttpClient().close();
+        }
     }
 
-    private void configure(String subject, Map<String, String> headers) {
+    private void configure(String subject, Map<String, String> headers) throws Exception {
+        configure(subject, headers, Map.of());
+    }
+
+    private void configure(String subject, Map<String, String> headers, Map<String, Object> options) throws Exception {
         String url = "http://127.0.0.1:" + provider.getAddress().getPort() + "/token";
+        var request = new HashMap<String, Object>(options);
+        request.put("url", url);
+        request.put("type", "application/x-www-form-urlencoded");
+        request.put("headers", headers);
+        request.put("body", Map.of("subject", subject));
+        // Use the JVM SSL context for the loopback client without loading installation-specific trust stores.
+        request.put("cacheSSLContext", true);
+        request.put("sslContextSchema", Map.of());
         var definition = Map.of(
                 "sharedVariables", Map.of("tokenTtl", 3600, "client", "shared"),
-                "request", Map.of("url", url, "cacheHttpClient", true, "type", "application/x-www-form-urlencoded",
-                        "headers", headers, "body", Map.of("subject", subject)),
-                "source", Map.of("headers", List.of(Map.of("source", "x-issued", "destination", "!ref(accessToken)"))),
+                "request", request,
+                "source", Map.of("headers", List.of(Map.of("source", "X-Issued", "destination", "!ref(accessToken)"))),
                 "update", Map.of("headers", Map.of("Result", "!ref(accessToken)!ref(request.path)")));
         schema = Config.getInstance().getMapper().convertValue(definition, TokenSchema.class);
-        schema.getTokenRequest().setHttpClient(client);
+        schema.getTokenRequest().setSslContext(SSLContext.getDefault());
         service = new TokenExchangeService(new TokenExchangeConfig() {
             @Override
             public Map<String, TokenSchema> getTokenSchemas() {
@@ -114,7 +139,10 @@ class TokenExchangeIsolationTest {
 
     @Test
     void providerHeadersAreIsolatedDuringConcurrentExchanges() throws Exception {
-        configure("!ref(client)", Map.of("X-Caller", "!ref(client)-!ref(request.header.User)"));
+        var keyStore = Map.of("name", "client.keystore", "alias", "client", "password", "password", "keyPass", "password");
+        var jwt = Map.of("algorithm", "SHA256withRSA", "keyStore", keyStore);
+        configure("!ref(client)", Map.of("X-Caller", "!ref(client)-!ref(request.header.User)",
+                "X-Assertion", "!ref(constructedJwt)"), Map.of("jwtSchema", jwt));
         try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
             var first = executor.submit(() -> exchange("first"));
             var second = executor.submit(() -> exchange("second"));
@@ -127,9 +155,61 @@ class TokenExchangeIsolationTest {
 
     @Test
     void updateOnlyReferencesPreserveSharedTokenReuse() throws Exception {
-        configure("!ref(client)", Map.of());
+        configure("!ref(client)", Map.of(), Map.of("cacheHttpClient", true));
+        var initial = schema.getSharedVariables();
         assertEquals("issued-shared/first", exchange("first"));
+        assertNull(initial.get("accessToken"));
+        assertEquals("issued-shared", schema.getSharedVariables().get("accessToken"));
+        assertFalse(schema.getTokenRequest().getHttpClient().isTerminated());
         assertEquals("issued-shared/second", exchange("second"));
         assertEquals(1, calls.get());
+    }
+
+    @Test
+    void missingProviderHeaderStopsTheExchange() throws Exception {
+        configure("!ref(request.bearerToken)", Map.of());
+        assertThrows(IllegalStateException.class, () -> exchange("missing"));
+    }
+
+    @Test
+    void uncachedClientsCloseOnSuccessAndTimeout() throws Exception {
+        configure("!ref(request.bearerToken)", Map.of());
+        var request = schema.getTokenRequest();
+        assertFalse(request.isCacheHttpClient());
+        class TrackingFactory extends TokenHttpClientFactory {
+            HttpClient created;
+
+            TrackingFactory() {
+                super(new TokenKeyStoreManager(), null, 0);
+            }
+
+            @Override
+            public HttpClient getOrCreateClient(RequestSchema settings) {
+                created = super.getOrCreateClient(settings);
+                return created;
+            }
+        }
+        var factory = new TrackingFactory();
+        var outbound = factory.buildRequest(request, Map.of(), Map.of("subject", "first"));
+        assertEquals(Duration.ofMillis(ClientConfig.get().getRequest().getTimeout()), outbound.timeout().orElseThrow());
+        assertEquals(200, factory.exchange(request, outbound).statusCode());
+        assertTrue(factory.created.isTerminated());
+
+        var release = new CountDownLatch(1);
+        provider.createContext("/stalled", exchange -> {
+            try (exchange) {
+                release.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        try {
+            var stalled = HttpRequest.newBuilder(outbound.uri().resolve("/stalled"))
+                    .timeout(Duration.ofMillis(250)).build();
+            assertThrows(TokenRequestException.class, () -> factory.exchange(request, stalled));
+            assertTrue(factory.created.isTerminated());
+        } finally {
+            release.countDown();
+        }
     }
 }
