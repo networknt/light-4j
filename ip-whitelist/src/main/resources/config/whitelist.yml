@@ -18,6 +18,7 @@ defaultAllow: ${whitelist.defaultAllow:true}
 # Put specific paths first and use / last as a catch-all. Blank prefixes are ignored.
 # Prefixes and request paths use the same separators and ignore path parameters.
 # Prefixes must be unique after normalization.
+# Each nonblank prefix requires a non-empty list of IP rules. Empty or null lists fail configuration loading.
 paths: ${whitelist.paths:}
 # The following format is the YAML format suitable for externalized values.yml in local filesystem.
 #  /health/com.networknt.petstore-1.0.0:
