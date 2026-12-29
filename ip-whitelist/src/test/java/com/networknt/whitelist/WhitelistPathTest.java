@@ -52,6 +52,24 @@ class WhitelistPathTest {
     }
 
     @Test
+    void alternateSeparatorsUseTheSameAcl() {
+        var config = load(true, Map.of("/admin", List.of("192.0.2.2")));
+        for (String path : List.of("/admin/users", "/admin%2Fusers", "/admin%2fusers",
+                "/admin%5Cusers", "/admin%5cusers", "/admin\\users")) {
+            assertFalse(handler.isAllowed(peer, path, config), path);
+        }
+        assertTrue(handler.isAllowed(peer, "/administrator", config));
+    }
+
+    @Test
+    void repeatedSeparatorsPreserveNestedAclSelection() {
+        var config = load(true, Map.of("/admin/users", List.of("192.0.2.2")));
+        for (String path : List.of("//admin/users", "/admin//users", "/admin%2F/users", "/admin/%5Cusers")) {
+            assertFalse(handler.isAllowed(peer, path, config), path);
+        }
+    }
+
+    @Test
     void siblingPathsUseTheirOwnRules() {
         var paths = new LinkedHashMap<String, Object>();
         paths.put("/pay", List.of("192.0.2.0/24"));

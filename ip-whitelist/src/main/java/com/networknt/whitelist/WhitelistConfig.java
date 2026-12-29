@@ -111,7 +111,8 @@ public class WhitelistConfig {
             description = """
                     List of path prefixes and their access rules. It supports IPv4 and IPv6 with Exact, Wildcard and
                     Slash format. The first matching prefix wins for all HTTP methods. Prefixes match whole path
-                    segments. Put specific paths first and use / last as a catch-all. Blank prefixes are ignored.
+                    segments. A trailing slash matters. /admin/ covers /admin/users but leaves /admin uncovered.
+                    Put specific paths first and use / last as a catch-all. Blank prefixes are ignored.
                     The following format is the YAML format suitable for externalized values.yml in local filesystem.
                      /health/com.networknt.petstore-1.0.0:
                        - 127.0.0.1

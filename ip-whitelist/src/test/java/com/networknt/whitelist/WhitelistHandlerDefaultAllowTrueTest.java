@@ -39,6 +39,9 @@ import org.xnio.IoUtils;
 import org.xnio.OptionMap;
 
 import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -85,6 +88,30 @@ public class WhitelistHandlerDefaultAllowTrueTest {
             }
             server.stop();
             logger.info("The server is stopped.");
+        }
+    }
+
+    @Test
+    void enforcesWhitelistOnAlternatePathSeparators() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            for (String path : new String[] { "/data%2Fextra", "/data%5Cextra", "//data/extra" }) {
+                var request = HttpRequest.newBuilder(URI.create("http://localhost:7080" + path)).build();
+                var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                Assertions.assertEquals(403, response.statusCode(), path);
+                Assertions.assertTrue(response.body().contains("ERR10049"), path);
+            }
+        }
+    }
+
+    @Test
+    void rejectsDotSegmentsBeforeSelectingAnAcl() throws Exception {
+        try (var client = HttpClient.newHttpClient()) {
+            for (String path : new String[] { "/data/./extra", "/default/../data", "/default/%2e%2e/data" }) {
+                var request = HttpRequest.newBuilder(URI.create("http://localhost:7080" + path)).build();
+                var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+                Assertions.assertEquals(400, response.statusCode(), path);
+                Assertions.assertTrue(response.body().contains("ERR10099"), path);
+            }
         }
     }
 
