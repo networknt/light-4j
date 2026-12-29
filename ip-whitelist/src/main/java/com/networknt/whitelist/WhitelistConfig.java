@@ -333,6 +333,15 @@ public class WhitelistConfig {
         ipAcl.getIpv6acl().add(new WhitelistHandler.PrefixIpV6PeerMatch(deny, peer, mask, pattern));
     }
 
+    private static int parseIpv4Octet(String part, String pathPrefix, String peer) {
+        int octet = Integer.parseInt(part);
+        if (octet > 255) {
+            throw new ConfigException("Invalid IPv4 octet '" + part + "' in rule '" + peer
+                    + "' for whitelist path '" + pathPrefix + "'. Expected 0 through 255");
+        }
+        return octet;
+    }
+
     private void addIpV4SlashPrefix(final String pathPrefix, final String peer, final boolean deny) {
         String[] components = peer.split("\\/");
         String[] parts = components[0].split("\\.");
@@ -341,9 +350,7 @@ public class WhitelistConfig {
         int prefix = 0;
         for (int i = 0; i < 4; ++i) {
             prefix <<= 8;
-            String part = parts[i];
-            int no = Integer.parseInt(part);
-            prefix |= no;
+            prefix |= parseIpv4Octet(parts[i], pathPrefix, peer);
         }
         IpAcl ipAcl = prefixAcl.get(pathPrefix);
         if(ipAcl == null) {
@@ -384,9 +391,8 @@ public class WhitelistConfig {
             prefix <<= 8;
             String part = parts[i];
             if (!part.equals("*")) {
-                int no = Integer.parseInt(part);
                 mask |= 0xFF;
-                prefix |= no;
+                prefix |= parseIpv4Octet(part, pathPrefix, peer);
             }
         }
         IpAcl ipAcl = prefixAcl.get(pathPrefix);
@@ -416,7 +422,10 @@ public class WhitelistConfig {
 
     private void addIpV4ExactMatch(final String pathPrefix, final String peer, final boolean deny) {
         String[] parts = peer.split("\\.");
-        byte[] bytes = {(byte) Integer.parseInt(parts[0]), (byte) Integer.parseInt(parts[1]), (byte) Integer.parseInt(parts[2]), (byte) Integer.parseInt(parts[3])};
+        byte[] bytes = new byte[4];
+        for (int i = 0; i < bytes.length; i++) {
+            bytes[i] = (byte) parseIpv4Octet(parts[i], pathPrefix, peer);
+        }
         IpAcl ipAcl = prefixAcl.get(pathPrefix);
         if(ipAcl == null) {
             ipAcl = new IpAcl();

@@ -83,8 +83,20 @@ class WhitelistPathTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"0.0.0.0/33", "0.0.0.0/-1", "0:0:0:0:0:0:0:0/129", "0:0:0:0:0:0:0:0/-1"})
-    void invalidCidrLengthNamesPathAndRule(String rule) {
+    @ValueSource(strings = {"192.0.2.255", "192.0.*.255", "192.0.2.255/32"})
+    void acceptsMaximumIpv4Octet(String rule) {
+        var config = load(true, Map.of("/admin", List.of(rule)));
+        assertTrue(handler.isAllowed(InetAddress.ofLiteral("192.0.2.255"), "/admin", config));
+        assertFalse(handler.isAllowed(InetAddress.ofLiteral("192.0.2.254"), "/admin", config));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+            "0.0.0.0/33", "0.0.0.0/-1", "0:0:0:0:0:0:0:0/129", "0:0:0:0:0:0:0:0/-1",
+            "256.0.0.1", "192.0.2.999", "10.256.*.*", "*.0.999.1",
+            "10.0.0.300/24", "10.0.256.1/16", "999.0.0.0/0"
+    })
+    void invalidIpRuleNamesPathAndRule(String rule) {
         var paths = Map.of("/admin", List.of(rule));
         var error = assertThrows(ConfigException.class, () -> load(true, paths));
         assertTrue(error.getMessage().contains("/admin"));
@@ -130,7 +142,8 @@ class WhitelistPathTest {
     }
 
     static List<List<String>> invalidReloadRules() {
-        return List.of(List.of(), List.of("FE45:0:0:0:0:0:0:00G1"),
+        return List.of(List.of(), List.of("192.0.2.256"), List.of("10.999.*.*"), List.of("10.0.0.300/24"),
+                List.of("FE45:0:0:0:0:0:0:00G1"),
                 List.of("FE45:0:0:0:0:0:00G1:*"), List.of("FE45:0:0:0:0:0:0:00G1/64"));
     }
 
