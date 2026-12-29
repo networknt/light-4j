@@ -94,12 +94,27 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         if (config.isAnonymousPath(path)) {
             return null;
         }
-        UnifiedPathPrefixAuth policy = selectPolicy(config, path);
+        PolicySelection selection = selectPolicy(config, path);
+        if (selection.ambiguous()) {
+            return LightHttpHandler.resolveStatus(RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
+        }
+        UnifiedPathPrefixAuth policy = selection.policy();
         return policy == null ? new Status(MISSING_PATH_PREFIX_AUTH, path) : authenticate(exchange, path, policy);
     }
 
-    private static UnifiedPathPrefixAuth selectPolicy(UnifiedSecurityConfig config, String path) {
-        if (config.getPathPrefixAuths() == null) return null;
+    private record PolicySelection(UnifiedPathPrefixAuth raw, UnifiedPathPrefixAuth normalized) {
+        boolean ambiguous() {
+            // Compare rule identity. Two entries using the same scheme can require different scopes.
+            return raw != null && normalized != null && raw != normalized;
+        }
+
+        UnifiedPathPrefixAuth policy() {
+            return raw != null ? raw : normalized;
+        }
+    }
+
+    private static PolicySelection selectPolicy(UnifiedSecurityConfig config, String path) {
+        if (config.getPathPrefixAuths() == null) return new PolicySelection(null, null);
         String normalizedPath = PathPolicy.normalizePath(path);
         UnifiedPathPrefixAuth raw = null;
         UnifiedPathPrefixAuth normalized = null;
@@ -112,9 +127,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
             }
             if (raw != null && normalized != null) break;
         }
-        // A normalized-only API key match cannot displace an existing raw-path requirement.
-        if (normalized == null || (raw != null && UnifiedSecurityConfig.isApiKeyOnly(normalized))) return raw;
-        return normalized;
+        return new PolicySelection(raw, normalized);
     }
 
     private Status authenticate(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy) throws Exception {
