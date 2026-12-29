@@ -18,6 +18,7 @@ package com.networknt.whitelist;
 
 import com.networknt.config.Config;
 import com.networknt.config.ConfigException;
+import com.networknt.config.JsonMapper;
 import io.undertow.Undertow;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -344,6 +345,46 @@ class WhitelistPathTest {
         assertFalse(handler.isAllowed(peer, "/pay", config));
         assertFalse(handler.isAllowed(peer, "/", config));
         assertFalse(handler.isAllowed(peer, "/other", config));
+    }
+
+    private static List<Object> pathFormats(Map<String, Object> paths) {
+        return List.of(paths, JsonMapper.toJson(paths));
+    }
+
+    @Test
+    void trimsConfiguredPrefixesAndPreservesOrder() {
+        var paths = new LinkedHashMap<String, Object>();
+        paths.put(" \t ", List.of("192.0.2.2"));
+        paths.put(" /admin/ \t", List.of("192.0.2.1"));
+        paths.put(" /admin ", List.of("192.0.2.2"));
+        paths.put(" / ", List.of("192.0.2.1"));
+        for (Object input : pathFormats(paths)) {
+            var config = load(true, input);
+            assertEquals(List.of("/admin/", "/admin", "/"), List.copyOf(config.getPrefixAcl().keySet()));
+            assertTrue(handler.isAllowed(peer, "/admin/users", config));
+            assertFalse(handler.isAllowed(peer, "/admin", config));
+            assertTrue(handler.isAllowed(peer, "/other", config));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"admin", " admin ", "%2Fadmin", "\\admin"})
+    void rejectsMissingLeadingSlash(String key) {
+        for (Object input : pathFormats(Map.of(key, List.of("192.0.2.1")))) {
+            var error = assertThrows(ConfigException.class, () -> load(true, input));
+            assertTrue(error.getMessage().contains("admin"));
+            assertTrue(error.getMessage().contains("/"));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {" /admin ", " //admin "})
+    void rejectsDuplicatePrefixesAfterTrimming(String key) {
+        var paths = Map.<String, Object>of("/admin", List.of("192.0.2.1"), key, List.of("192.0.2.2"));
+        for (Object input : pathFormats(paths)) {
+            var error = assertThrows(ConfigException.class, () -> load(true, input));
+            assertTrue(error.getMessage().contains("/admin"));
+        }
     }
 
     @Test

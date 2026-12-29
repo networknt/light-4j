@@ -111,7 +111,8 @@ public class WhitelistConfig {
                     segments. A trailing slash matters. /admin/ covers /admin/users but leaves /admin uncovered.
                     Put specific paths first and use / last as a catch-all. Blank prefixes are ignored.
                     Prefixes and request paths use the same separators and ignore path parameters.
-                    Prefixes must be unique after normalization.
+                    Surrounding whitespace is removed from configured prefixes. Each nonblank prefix must start
+                    with / and be unique after trimming and normalization.
                     When enabled, each nonblank prefix requires a non-empty list of IP rules.
                     While enabled, the whitelist keeps its current policy if a reload rejects an IP list.
                     Disabling the whitelist clears that policy and forwards requests to the next handler.
@@ -249,12 +250,23 @@ public class WhitelistConfig {
         }
     }
 
+    private static String configuredPrefix(String key) {
+        if (key == null || key.isBlank()) {
+            logger.warn("Skipping blank prefix in whitelist paths. Use '/' to match all paths.");
+            return null;
+        }
+        String trimmed = key.strip();
+        if (!trimmed.startsWith("/")) {
+            throw new ConfigException("Whitelist path '" + key + "' must start with '/'");
+        }
+        return WhitelistHandler.normalizePath(trimmed);
+    }
+
     public void setPaths(Map<String, Object> paths) {
         var prefixes = new HashSet<String>();
         for (Map.Entry<String, Object> entry : paths.entrySet()) {
-            String prefix = WhitelistHandler.normalizePath(entry.getKey());
-            if (prefix == null || prefix.isBlank()) {
-                logger.warn("Skipping blank prefix in whitelist paths. Use '/' to match all paths.");
+            String prefix = configuredPrefix(entry.getKey());
+            if (prefix == null) {
                 continue;
             }
             if (!prefixes.add(prefix)) {
