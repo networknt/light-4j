@@ -122,14 +122,21 @@ public class TokenExchangeConfig {
     @JsonProperty(DEFAULT_AUTH_TYPE)
     private AuthType defaultAuthType;
 
-    private static volatile TokenExchangeConfig instance;
+    // Remember rejected source maps too, so each reload is parsed and logged at most once.
+    private record CachedConfig(Map<String, Object> source, TokenExchangeConfig config) {}
+
+    private static volatile CachedConfig cached;
 
     public TokenExchangeConfig() {
         this(CONFIG_NAME);
     }
 
     public TokenExchangeConfig(final String configName) {
-        this.mappedConfig = Config.getInstance().getJsonMapConfig(configName);
+        this(Config.getInstance().getJsonMapConfig(configName));
+    }
+
+    private TokenExchangeConfig(Map<String, Object> source) {
+        this.mappedConfig = source;
         setConfigData();
     }
 
@@ -138,23 +145,38 @@ public class TokenExchangeConfig {
     }
 
     public static TokenExchangeConfig load(final String configName) {
-        if (CONFIG_NAME.equals(configName)) {
-            Map<String, Object> mappedConfig = Config.getInstance().getJsonMapConfig(configName);
-            if (instance != null && instance.getMappedConfig() == mappedConfig) {
-                return instance;
-            }
-            synchronized (TokenExchangeConfig.class) {
-                mappedConfig = Config.getInstance().getJsonMapConfig(configName);
-                if (instance != null && instance.getMappedConfig() == mappedConfig) {
-                    return instance;
-                }
-                instance = new TokenExchangeConfig(configName);
-                // Register the module with the configuration.
-                ModuleRegistry.registerModule(configName, TokenExchangeConfig.class.getName(), Config.getNoneDecryptedInstance().getJsonMapConfigNoCache(configName), null);
-                return instance;
-            }
+        if (!CONFIG_NAME.equals(configName)) {
+            return new TokenExchangeConfig(configName);
         }
-        return new TokenExchangeConfig(configName);
+        var source = Config.getInstance().getJsonMapConfig(configName);
+        var current = cached;
+        if (current != null && current.source() == source) {
+            return current.config();
+        }
+        return reload();
+    }
+
+    private static synchronized TokenExchangeConfig reload() {
+        var source = Config.getInstance().getJsonMapConfig(CONFIG_NAME);
+        var current = cached;
+        if (current != null && current.source() == source) {
+            return current.config();
+        }
+        TokenExchangeConfig config;
+        try {
+            config = new TokenExchangeConfig(source);
+        } catch (IllegalArgumentException e) {
+            if (current == null || !current.config().isEnabled()) {
+                throw e;
+            }
+            logger.error("Rejected token exchange reload ({}). Keeping the active configuration.", e.getClass().getSimpleName());
+            cached = new CachedConfig(source, current.config());
+            return current.config();
+        }
+        ModuleRegistry.registerModule(CONFIG_NAME, TokenExchangeConfig.class.getName(),
+                Config.getNoneDecryptedInstance().getJsonMapConfigNoCache(CONFIG_NAME), null);
+        cached = new CachedConfig(source, config);
+        return config;
     }
 
     public Map<String, Object> getMappedConfig() {
