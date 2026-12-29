@@ -93,7 +93,8 @@ public class WhitelistHandlerDefaultAllowTrueTest {
     @Test
     void enforcesWhitelistOnAlternatePathSeparators() throws Exception {
         try (var client = HttpClient.newHttpClient()) {
-            for (String path : new String[] { "/data%2Fextra", "/data%5Cextra", "//data/extra" }) {
+            for (String path : new String[] { "/data%2Fextra", "/data%5Cextra", "//data/extra",
+                    "/data%3Bx=1/extra", "/data;x=1/extra" }) {
                 var request = HttpRequest.newBuilder(URI.create("http://localhost:7080" + path)).build();
                 var response = client.send(request, HttpResponse.BodyHandlers.ofString());
                 Assertions.assertEquals(403, response.statusCode(), path);

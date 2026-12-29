@@ -28,6 +28,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xnio.Bits;
 
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -113,6 +114,8 @@ public class WhitelistConfig {
                     Slash format. The first matching prefix wins for all HTTP methods. Prefixes match whole path
                     segments. A trailing slash matters. /admin/ covers /admin/users but leaves /admin uncovered.
                     Put specific paths first and use / last as a catch-all. Blank prefixes are ignored.
+                    Prefixes and request paths use the same separators and ignore path parameters.
+                    Prefixes must be unique after normalization.
                     The following format is the YAML format suitable for externalized values.yml in local filesystem.
                      /health/com.networknt.petstore-1.0.0:
                        - 127.0.0.1
@@ -238,11 +241,15 @@ public class WhitelistConfig {
     }
 
     public void setPaths(Map<String, Object> paths) {
+        var prefixes = new HashSet<String>();
         for (Map.Entry<String, Object> entry : paths.entrySet()) {
-            String prefix = entry.getKey();
+            String prefix = WhitelistHandler.normalizePath(entry.getKey());
             if (prefix == null || prefix.isBlank()) {
                 logger.warn("Skipping blank prefix in whitelist paths. Use '/' to match all paths.");
                 continue;
+            }
+            if (!prefixes.add(prefix)) {
+                throw new ConfigException("Duplicate whitelist path after normalization: " + prefix);
             }
             for (String peer : (List<String>) entry.getValue()) {
                 addRule(prefix, peer, !this.defaultAllow);

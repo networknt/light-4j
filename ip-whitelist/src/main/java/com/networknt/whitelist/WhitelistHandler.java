@@ -38,7 +38,9 @@ public class WhitelistHandler implements MiddlewareHandler {
     private static final Logger logger = LoggerFactory.getLogger(WhitelistHandler.class);
     private static final String INVALID_IP_FOR_PATH = "ERR10049";
 
-    private static final Pattern PATH_SEPARATORS = Pattern.compile("(?:[/\\\\]|%2[fF]|%5[cC])++");
+    private static final Pattern ALTERNATE_SEPARATOR = Pattern.compile("\\\\|%2[fF]|%5[cC]");
+    private static final Pattern PATH_PARAMETERS = Pattern.compile("(?:;|%3[bB])[^/]*");
+    private static final Pattern REPEATED_SLASHES = Pattern.compile("/{2,}");
 
     private String configName = WhitelistConfig.CONFIG_NAME;
 
@@ -95,13 +97,22 @@ public class WhitelistHandler implements MiddlewareHandler {
         return WhitelistConfig.load(configName).isEnabled();
     }
 
-    IpAcl findIpAcl(String reqPath, WhitelistConfig config) {
-        // Match the separators a downstream service may decode without rewriting the exchange.
-        if (reqPath != null && (reqPath.indexOf('%') >= 0 || reqPath.indexOf('\\') >= 0 || reqPath.contains("//"))) {
-            reqPath = PATH_SEPARATORS.matcher(reqPath).replaceAll("/");
+    // Apply the same rules to configured prefixes and request paths without rewriting the exchange.
+    static String normalizePath(String path) {
+        if (path == null || (path.indexOf('%') < 0 && path.indexOf('\\') < 0
+                && path.indexOf(';') < 0 && !path.contains("//"))) {
+            return path;
         }
+        // Resolve separators first so removing a parameter cannot consume the next segment.
+        String separated = ALTERNATE_SEPARATOR.matcher(path).replaceAll("/");
+        String withoutParameters = PATH_PARAMETERS.matcher(separated).replaceAll("");
+        return REPEATED_SLASHES.matcher(withoutParameters).replaceAll("/");
+    }
+
+    IpAcl findIpAcl(String reqPath, WhitelistConfig config) {
+        String path = normalizePath(reqPath);
         for (Map.Entry<String, IpAcl> entry : config.getPrefixAcl().entrySet()) {
-            if (PathPolicy.matchesPathPrefix(reqPath, entry.getKey())) {
+            if (PathPolicy.matchesPathPrefix(path, entry.getKey())) {
                 return entry.getValue();
             }
         }
