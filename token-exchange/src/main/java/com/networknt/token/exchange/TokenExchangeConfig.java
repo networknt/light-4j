@@ -2,6 +2,7 @@ package com.networknt.token.exchange;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.fasterxml.jackson.annotation.JsonSetter;
+import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import com.networknt.config.Config;
 import com.networknt.config.schema.*;
@@ -165,7 +166,7 @@ public class TokenExchangeConfig {
         TokenExchangeConfig config;
         try {
             config = new TokenExchangeConfig(source);
-        } catch (IllegalArgumentException e) {
+        } catch (IllegalArgumentException | JacksonException e) {
             if (current == null || !current.config().isEnabled()) {
                 throw e;
             }

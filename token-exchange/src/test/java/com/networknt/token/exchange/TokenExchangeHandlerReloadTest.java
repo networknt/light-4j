@@ -113,6 +113,16 @@ class TokenExchangeHandlerReloadTest {
     }
 
     @Test
+    void malformedTokenSchemaKeepsActiveConfigurationUntilCorrected() throws Exception {
+        assertEquals("initial", exchange("first"));
+        var invalid = Map.of("request", Map.of("enableHttp2", "notabool"));
+        reload(Map.of("/first", "BASIC"), Map.of("first", "one"), Map.of("one", invalid));
+        assertEquals("initial", exchange("first"));
+        reload(Map.of("/first", "BASIC"), Map.of("first", "one"), Map.of("one", schema("corrected")));
+        assertEquals("corrected", exchange("first"));
+    }
+
+    @Test
     void invalidActivationCannotFallBackToDisabledConfiguration() {
         cache.putInConfigCache(NAME, Map.of("enabled", false));
         TokenExchangeConfig.load();
