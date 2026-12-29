@@ -10,6 +10,20 @@ An enabled configuration logs a warning for each caller-dependent schema when it
 
 ## Provider calls
 
-Set `request.cacheHttpClient: true` to reuse an HTTP client per schema. The default is `false`, which closes each client after its provider call. This setting does not change token reuse. The client request timeout in `client.yml` (milliseconds) bounds the provider request as well as connection setup.
+Set `request.cacheHttpClient: true` to reuse an HTTP client per schema. The default is `false`, which closes each client after its provider call. This setting does not change token reuse. The client request timeout in `client.yml` (milliseconds) covers the entire provider call, including reading the response body. A timeout cancels the pending request.
 
-Response header names match case-insensitively. Each configured source mapping requires a nonblank response value. Remove mappings for optional fields before upgrading. If a required value is missing or the provider times out, the handler returns HTTP 401 and stops the chain.
+Response header names match case-insensitively. Mappings in `source.headers` and `source.body` are required by default. Set `optional: true` when the provider may omit a field. An absent optional field leaves the destination unchanged. An explicit null or blank value still fails the exchange. If the provider times out or a required value is missing, the handler returns HTTP 401 and stops the chain.
+
+For a caller-independent provider that returns a refresh token only when it rotates, keep the access token required and mark the refresh token optional.
+
+```yaml
+source:
+  body:
+    - source: access_token
+      destination: "!ref(accessToken)"
+    - source: refresh_token
+      destination: "!ref(refreshToken)"
+      optional: true
+```
+
+Seed `refreshToken` in `sharedVariables` if the first exchange needs it. An optional mapping does not enable cross-request state for caller-dependent exchanges.

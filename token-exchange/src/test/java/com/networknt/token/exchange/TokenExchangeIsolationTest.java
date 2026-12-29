@@ -4,6 +4,7 @@ import com.networknt.client.ClientConfig;
 import com.networknt.config.Config;
 import com.networknt.token.exchange.exception.TokenRequestException;
 import com.networknt.token.exchange.schema.RequestSchema;
+import com.networknt.token.exchange.schema.SourceSchema.SourceDestinationDefinition;
 import com.networknt.token.exchange.schema.TokenSchema;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
@@ -12,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import javax.net.ssl.SSLContext;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
@@ -211,5 +213,72 @@ class TokenExchangeIsolationTest {
         } finally {
             release.countDown();
         }
+    }
+
+    @Test
+    void timeoutIncludesResponseBodyAndClosesUncachedClient() throws Exception {
+        configure("!ref(request.bearerToken)", Map.of());
+        var started = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        provider.createContext("/partial", exchange -> {
+            try (exchange) {
+                exchange.sendResponseHeaders(200, 2);
+                exchange.getResponseBody().write('{');
+                exchange.getResponseBody().flush();
+                started.countDown();
+                release.await(8, TimeUnit.SECONDS);
+            } catch (InterruptedException _) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        var factory = new TokenHttpClientFactory(new TokenKeyStoreManager(), null, 0);
+        var settings = schema.getTokenRequest();
+        var request = HttpRequest.newBuilder(URI.create(settings.getUrl()).resolve("/partial"))
+                .timeout(Duration.ofSeconds(1)).build();
+        try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+            var result = executor.submit(() -> assertThrows(TokenRequestException.class,
+                    () -> factory.exchange(settings, request)));
+            try {
+                assertTrue(started.await(3, TimeUnit.SECONDS));
+                result.get(4, TimeUnit.SECONDS);
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    void optionalRefreshTokenIsRetainedUntilRotation() throws Exception {
+        configure("!ref(refreshToken)", Map.of());
+        schema.getSharedVariables().set("refreshToken", "original");
+        var mapping = Config.getInstance().getMapper().convertValue(Map.of(
+                "source", "refresh_token", "destination", "!ref(refreshToken)", "optional", true),
+                SourceDestinationDefinition.class);
+        schema.getTokenSource().setBody(List.of(mapping));
+        provider.removeContext("/token");
+        provider.createContext("/token", exchange -> {
+            try (exchange) {
+                var form = new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("X-Issued", form);
+                String json = switch (calls.incrementAndGet()) {
+                    case 2 -> "{\"refresh_token\":\"rotated\"}";
+                    case 4 -> "{\"refresh_token\":\"\"}";
+                    case 5 -> "{\"refresh_token\":null}";
+                    default -> "{}";
+                };
+                byte[] body = json.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                exchange.getResponseBody().write(body);
+            }
+        });
+        assertEquals("subject=original/first", exchange("first"));
+        schema.getSharedVariables().setExpiration(0);
+        assertEquals("subject=original/second", exchange("second"));
+        schema.getSharedVariables().setExpiration(0);
+        assertEquals("subject=rotated/third", exchange("third"));
+        schema.getSharedVariables().setExpiration(0);
+        assertThrows(IllegalStateException.class, () -> exchange("fourth"));
+        assertThrows(IllegalStateException.class, () -> exchange("fifth"));
+        assertEquals("rotated", schema.getSharedVariables().get("refreshToken"));
     }
 }

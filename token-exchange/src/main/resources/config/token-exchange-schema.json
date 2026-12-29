@@ -224,14 +224,38 @@
                 "type" : "array",
                 "description" : "Describes what headers will be parsed, and where the data will be saved.",
                 "items" : {
-                  "type" : "object"
+                  "type" : "object",
+                  "properties" : {
+                    "source" : {
+                      "type" : "string"
+                    },
+                    "destination" : {
+                      "type" : "string"
+                    },
+                    "optional" : {
+                      "type" : "boolean",
+                      "description" : "Keep the current variable if the field is absent. Defaults to false."
+                    }
+                  }
                 }
               },
               "body" : {
                 "type" : "array",
                 "description" : "Describes what parts of the body to parse, and where the data will be saved.",
                 "items" : {
-                  "type" : "object"
+                  "type" : "object",
+                  "properties" : {
+                    "source" : {
+                      "type" : "string"
+                    },
+                    "destination" : {
+                      "type" : "string"
+                    },
+                    "optional" : {
+                      "type" : "boolean",
+                      "description" : "Keep the current variable if the field is absent. Defaults to false."
+                    }
+                  }
                 }
               },
               "expirationSchema" : {

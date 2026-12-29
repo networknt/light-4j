@@ -6,7 +6,9 @@ import com.fasterxml.jackson.annotation.JsonSetter;
 import com.fasterxml.jackson.annotation.Nulls;
 import com.networknt.config.JsonMapper;
 import com.networknt.config.schema.ArrayField;
+import com.networknt.config.schema.BooleanField;
 import com.networknt.config.schema.ObjectField;
+import com.networknt.config.schema.StringField;
 import com.networknt.token.exchange.VariableResolver;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -94,9 +96,7 @@ public class SourceSchema {
         for (var header : response.headers().map().entrySet()) {
             if (!header.getValue().isEmpty()) {
                 final var value = String.join(",", header.getValue());
-                if (!value.isEmpty()) {
-                    headerMap.put(header.getKey(), value);
-                }
+                headerMap.put(header.getKey(), value);
             }
         }
 
@@ -105,6 +105,9 @@ public class SourceSchema {
 
     private void writeBodyToSharedVariables(final SharedVariableSchema sharedVariables, final String jsonBody) {
         final var bodyMap = JsonMapper.string2Map(jsonBody);
+        if (bodyMap == null) {
+            throw new IllegalStateException("Token provider did not return a JSON object");
+        }
         writeToSharedVariables(sharedVariables, bodyMap, this.body);
     }
 
@@ -143,11 +146,14 @@ public class SourceSchema {
             final Map<String, Object> sourceData,
             final List<SourceDestinationDefinition> mappings
     ) {
-        if (mappings == null || sourceData == null) {
+        if (mappings == null) {
             return;
         }
 
         for (final var mapping : mappings) {
+            if (mapping.isOptional() && !sourceData.containsKey(mapping.getSource())) {
+                continue;
+            }
             final var sourceValue = sourceData.get(mapping.getSource());
             if (sourceValue == null || sourceValue instanceof String value && value.isBlank()) {
                 throw new IllegalStateException("Token provider omitted a required response value");
@@ -195,11 +201,21 @@ public class SourceSchema {
 
     public static class SourceDestinationDefinition {
 
+        @StringField(configFieldName = "source")
         @JsonProperty("source")
         private String source;
 
+        @StringField(configFieldName = "destination")
         @JsonProperty("destination")
         private String destination;
+
+        @BooleanField(configFieldName = "optional", description = "Keep the current variable if the field is absent. Defaults to false.")
+        @JsonProperty("optional")
+        private Boolean optional;
+
+        public boolean isOptional() {
+            return Boolean.TRUE.equals(optional);
+        }
 
         public String getSource() {
             return source;
