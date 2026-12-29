@@ -4,13 +4,9 @@
 # so that only approved IPs can connect to the light-gateway or http-sidecar at certain endpoints.
 # The default value is true, and it will take effect as long as this handler is in the chain.
 enabled: ${whitelist.enabled:true}
-# Default allowed or denied if there is no rules defined for the path or the path is not defined.
-# If defaultAllow is true, all IP addresses defined under the matched path will be allowed and IP
-# addresses are not in the list will be denied. If the request path prefix is not defined, then all
-# requests will be allowed by default. Basically, only IPs not listed under a path will be denied.
-# If defaultAllow is false, all IP addresses defined under the matched path will be denied and IP
-# addresses are not in the list will be allowed. If the request path prefix is not defined, then all
-# requests will be denied by default. Basically, only IPs not listed under a path will be allowed.
+# When no path matches, defaultAllow determines whether the request is allowed.
+# On a matched path, true allows only listed addresses. False blocks listed addresses
+# and allows every other address.
 defaultAllow: ${whitelist.defaultAllow:true}
 # List of path prefixes and their access rules. It supports IPv4 and IPv6 with Exact, Wildcard and
 # Slash format. The first matching prefix wins for all HTTP methods. Prefixes match whole path
@@ -18,6 +14,10 @@ defaultAllow: ${whitelist.defaultAllow:true}
 # Put specific paths first and use / last as a catch-all. Blank prefixes are ignored.
 # Prefixes and request paths use the same separators and ignore path parameters.
 # Prefixes must be unique after normalization.
+# When enabled, each nonblank prefix requires a non-empty list of IP rules.
+# While enabled, the whitelist keeps its current policy if a reload rejects an IP list.
+# Disabling the whitelist clears that policy and forwards requests to the next handler.
+# Re-enabling with an invalid list causes requests through this handler to fail with HTTP 500.
 paths: ${whitelist.paths:}
 # The following format is the YAML format suitable for externalized values.yml in local filesystem.
 #  /health/com.networknt.petstore-1.0.0:
