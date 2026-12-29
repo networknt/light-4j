@@ -87,17 +87,17 @@ public class JwtVerifier extends TokenVerifier {
     public static final String JWT_KEY_RESOLVER_X509CERT = "X509Certificate";
     public static final String JWT_KEY_RESOLVER_JWKS = "JsonWebKeySet";
 
-    static SecurityConfig config;
     int secondsOfAllowedClockSkew;
     Boolean enableJwtCache;
     Boolean enableRelaxedKeyValidation;
     Boolean bootstrapFromKeyService;
     CacheManager cacheManager = CacheManager.getInstance();
-    static Map<String, X509Certificate> certMap;
-    static String audience;  // this is the audience from the client.yml with single oauth provider.
-    static Map<String, String> audienceMap; // this is the audience map from the client.yml with multiple oauth providers.
-    static List<String> fingerPrints;
 
+    // A replacement may be loading keys while requests are still using this verifier.
+    private final Map<String, X509Certificate> certMap = new HashMap<>();
+    private final List<String> fingerPrints = new ArrayList<>();
+    private final Map<String, String> audienceMap = new HashMap<>();
+    private String audience;
     final SecurityConfig settings;
     private final LongSupplier nanoTime;
     // Key by configured server, never by a token's kid. Reloaded configurations can be collected.
@@ -114,14 +114,13 @@ public class JwtVerifier extends TokenVerifier {
     JwtVerifier(SecurityConfig cfg, LongSupplier nanoTime) {
         this.nanoTime = nanoTime;
         settings = cfg;
-        config = cfg;
-        this.secondsOfAllowedClockSkew = config.getClockSkewInSeconds();
-        this.bootstrapFromKeyService = config.isBootstrapFromKeyService();
-        this.enableRelaxedKeyValidation = config.isEnableRelaxedKeyValidation();
-        this.enableJwtCache = config.isEnableJwtCache();
+        this.secondsOfAllowedClockSkew = settings.getClockSkewInSeconds();
+        this.bootstrapFromKeyService = settings.isBootstrapFromKeyService();
+        this.enableRelaxedKeyValidation = settings.isEnableRelaxedKeyValidation();
+        this.enableJwtCache = settings.isEnableJwtCache();
         // init getting JWK during the initialization. The other part is in the resolver for OAuth 2.0 provider to
         // rotate keys when the first token is received with the new kid.
-        String keyResolver = config.getKeyResolver();
+        String keyResolver = settings.getKeyResolver();
 
         this.cacheCertificates();
 
@@ -129,7 +128,7 @@ public class JwtVerifier extends TokenVerifier {
         if(logger.isTraceEnabled())
             logger.trace("keyResolver = {} bootstrapFromKeyService = {}", keyResolver, bootstrapFromKeyService);
         if (JWT_KEY_RESOLVER_JWKS.equals(keyResolver) && bootstrapFromKeyService) {
-            loadJsonWebKeys(this);
+            loadJsonWebKeys();
         }
     }
 
@@ -138,11 +137,8 @@ public class JwtVerifier extends TokenVerifier {
      * Caches cert.
      */
     private void cacheCertificates() {
-        // cache the certificates
-        certMap = new HashMap<>();
-        fingerPrints = new ArrayList<>();
-        if (config.getCertificate() != null) {
-            Map<String, Object> keyMap = config.getCertificate();
+        Map<String, Object> keyMap = settings.getCertificate();
+        if (keyMap != null) {
             for (String kid : keyMap.keySet()) {
                 X509Certificate cert = null;
                 try {
@@ -336,8 +332,8 @@ public class JwtVerifier extends TokenVerifier {
         claims = jwtContext.getJwtClaims();
         if (claimsKey != null) {
             cacheManager.put(JWT, claimsKey, claims.toJson());
-            if(cacheManager.getSize(JWT) > config.getJwtCacheFullSize()) {
-                logger.warn("JWT cache exceeds the size limit " + config.getJwtCacheFullSize());
+            if(cacheManager.getSize(JWT) > settings.getJwtCacheFullSize()) {
+                logger.warn("JWT cache exceeds the size limit {}", settings.getJwtCacheFullSize());
             }
         }
         return claims;
@@ -437,15 +433,7 @@ public class JwtVerifier extends TokenVerifier {
             } else {
                 if (requestPath != null) {
                     String serviceId = getServiceIdByRequestPath(clientConfig, requestPath);
-                    if(serviceId == null) {
-                        // cannot find serviceId, get the single audience.
-                        configuredAudience = audience;
-                    } else {
-                        // get the audience by serviceId from the audienceMap.
-                        if(audienceMap != null && !audienceMap.isEmpty()) {
-                            configuredAudience = audienceMap.get(serviceId);
-                        }
-                    }
+                    configuredAudience = serviceId == null ? audience : audienceMap.get(serviceId);
                     if(configuredAudience != null) {
                         // validate the audience against the configured audience in the client.yml only if configuredAudience is not null.
                         boolean r = isJwtAudienceValid(claims, configuredAudience);
@@ -472,8 +460,7 @@ public class JwtVerifier extends TokenVerifier {
     }
 
     private boolean isJwtAudienceValid(JwtClaims claims, List<String> jwkServiceIds) throws MalformedClaimException {
-        // If audienceMap is null or empty, the audience validation is bypassed with true returned.
-        if(audienceMap == null || audienceMap.isEmpty()) {
+        if (audienceMap.isEmpty()) {
             return true;
         }
         // Iterate all the serviceIds and find the configured audience. If at least one of the serviceId has an audience configured, return the validation result.
@@ -530,12 +517,12 @@ public class JwtVerifier extends TokenVerifier {
      */
     private VerificationKeyResolver getKeyResolver(String kid, Object requestPathOrJwkServiceIds) {
         // try the X509 certificate first
-        String keyResolver = config.getKeyResolver();
+        String keyResolver = settings.getKeyResolver();
         if(logger.isTraceEnabled()) logger.trace("kid = " + kid + " requestPathOrJwkServiceIds = " + requestPathOrJwkServiceIds + " keyResolver = " + keyResolver);
         // get the public key certificate from the cache that is loaded from security.yml. If it is not there,
         // go to the next step to access JWK if it is enabled. We need to update the light-oauth2 and oauth-kafka
         // to support JWK instead of X509Certificate endpoint.
-        X509Certificate certificate = certMap == null ? null : certMap.get(kid);
+        X509Certificate certificate = certMap.get(kid);
         if (certificate != null) {
             X509VerificationKeyResolver x509VerificationKeyResolver = new X509VerificationKeyResolver(certificate);
             x509VerificationKeyResolver.setTryAllOnNoThumbHeader(true);
@@ -605,12 +592,12 @@ public class JwtVerifier extends TokenVerifier {
     }
 
     /** Bootstrap all configured JWK servers, keeping each service's cache keys separate. */
-    private static void loadJsonWebKeys(JwtVerifier verifier) {
+    private void loadJsonWebKeys() {
         ClientConfig client = ClientConfig.get();
         OAuthTokenKeyConfig keys = client.getOAuth().getToken().getKey();
         if (!client.getOAuth().isMultipleAuthServers()) {
             audience = keys.getAudience();
-            verifier.loadKeySet(client, null, null);
+            loadKeySet(client, null, null);
             return;
         }
 
@@ -619,14 +606,13 @@ public class JwtVerifier extends TokenVerifier {
             logger.error("serviceIdAuthServers property is missing or empty in the token key configuration");
             return;
         }
-        audienceMap = new HashMap<>();
         for (Map.Entry<String, AuthServerConfig> entry : servers.entrySet()) {
             AuthServerConfig server = entry.getValue();
             // Servers with credentials are used for SWT introspection.
             if (server.getClientId() != null && server.getClientSecret() != null) continue;
             String serviceId = entry.getKey();
             if (server.getAudience() != null) audienceMap.put(serviceId, server.getAudience());
-            verifier.loadKeySet(client, serviceId, server);
+            loadKeySet(client, serviceId, server);
         }
     }
 
