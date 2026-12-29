@@ -118,16 +118,19 @@ public class TokenExchangeHandler implements MiddlewareHandler {
                     return;
                 } catch (Exception e) {
                     logger.error("Token exchange failed", e);
-                    // Other exception messages may contain sensitive provider or request data.
-                    String reason = e instanceof TokenExchangeService.ProviderStatusException provider
-                            ? "with provider HTTP " + provider.statusCode() : "during token processing";
-                    setExchangeStatus(exchange, exchangeFailure(reason));
+                    setExchangeStatus(exchange, exchangeFailure(failureReason(e)));
                     return;
                 }
             }
         }
 
         Handler.next(exchange, next);
+    }
+
+    private static String failureReason(Exception failure) {
+        // Other exception messages may contain sensitive provider or request data.
+        return failure instanceof TokenExchangeService.ProviderStatusException provider
+                ? "with provider HTTP " + provider.statusCode() : "during token processing";
     }
 
     private static Status exchangeFailure(String reason) {
