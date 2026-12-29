@@ -433,8 +433,9 @@ class SwtCredentialIsolationTest {
         for (Object recipient : List.of(" ", "other", 42, List.of("orders-auth"))) {
             var policy = Map.<String, Object>of("prefix", "/orders", "swt", true,
                     "swtServiceIds", "inactive-auth, orders-auth", "swtHeaderServiceId", recipient);
+            var policies = List.of(policy);
             var error = assertThrows(ConfigException.class,
-                    () -> UnifiedSecurityConfig.populatePathPrefixAuths(List.of(policy)));
+                    () -> UnifiedSecurityConfig.populatePathPrefixAuths(policies));
             assertTrue(error.getMessage().contains("swtHeaderServiceId"));
         }
     }
