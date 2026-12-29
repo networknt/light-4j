@@ -1,5 +1,9 @@
 package com.networknt.server;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.networknt.client.ssl.CompositeX509TrustManager;
 import com.networknt.config.JsonMapper;
 import org.junit.jupiter.api.Assertions;
@@ -71,6 +75,109 @@ public class DefaultConfigLoaderTest {
 
         var paths = (Map<?, ?>) configs.get("pathAuthMappings");
         Assertions.assertEquals(List.of("/payments/internal", "/payments"), List.copyOf(paths.keySet()));
+    }
+
+    @Test
+    void preservesColonsInNestedMappingsAndListItems() throws Exception {
+        Map<String, Object> configs = new HashMap<>();
+        configs.put("routes", """
+
+                  /payments/internal: ${internal.auth:jwt_bearer}
+                  /payments: basic
+                  https://host:8443/token: db:5432
+                  db:5432: true
+                  ${key:default}: 8080
+                  compact:value
+                """);
+        configs.put("targets", """
+
+                  - https://host/token
+                  - db:5432
+                  - ${url:https://host/token}
+                  - ${key: default}: https://host/token
+                    db:5432: ${port:5432}
+                """);
+        Method method = DefaultConfigLoader.class.getDeclaredMethod("processNestedMap", Map.class);
+        method.setAccessible(true);
+        method.invoke(configLoader, configs);
+
+        var routes = (Map<?, ?>) configs.get("routes");
+        Assertions.assertEquals(List.of("/payments/internal", "/payments", "https://host:8443/token",
+                "db:5432", "${key:default}", "compact"), List.copyOf(routes.keySet()));
+        Assertions.assertEquals(List.of("${internal.auth:jwt_bearer}", "basic", "db:5432", "true", "8080", "value"),
+                List.copyOf(routes.values()));
+        Assertions.assertEquals(List.of("https://host/token", "db:5432", "${url:https://host/token}",
+                Map.of("${key: default}", "https://host/token", "db:5432", "${port:5432}")), configs.get("targets"));
+    }
+
+    private Object parseNested(String input) throws Exception {
+        Method method = DefaultConfigLoader.class.getDeclaredMethod("processNestedString", String.class);
+        method.setAccessible(true);
+        return method.invoke(configLoader, input);
+    }
+
+    @Test
+    void keepsCompactListMappingsWithContinuationFieldsTogether() throws Exception {
+        Assertions.assertEquals(List.of(Map.of("prefix", "/orders", "jwt", "true"), "db:5432"),
+                parseNested("\n  - prefix:/orders\n    jwt: true\n  - db:5432"));
+    }
+
+    @Test
+    void acceptsBareListMarkersAtDifferentIndentations() throws Exception {
+        Assertions.assertEquals(List.of(Map.of("id", "1")), parseNested("\n    -\n      id: 1"));
+        Assertions.assertEquals(List.of("a", Map.of("id", "2")), parseNested("\n- a\n-\n  id: 2"));
+    }
+
+    @Test
+    void retainsEmptyValuesAndSkipsMalformedEntries() throws Exception {
+        var entries = (Map<?, ?>) parseNested("\n  proxyHost:\n  malformed\n    ignored: true\n  port: 8080\n  end:");
+        Assertions.assertEquals(Map.of("proxyHost", "", "port", "8080", "end", ""), entries);
+        Assertions.assertEquals(List.of("proxyHost", "port", "end"), List.copyOf(entries.keySet()));
+    }
+
+    @Test
+    void readsSameIndentListsWithoutConsumingSiblingKeys() throws Exception {
+        var entries = (Map<?, ?>) parseNested("""
+                paths:
+                - /a
+                - /b
+                routes:
+                - url: https://host:8443
+                  enabled: true
+                -
+                  url: db:5432
+                -suffix: value
+                end: done
+                """);
+        Assertions.assertEquals(List.of("paths", "routes", "-suffix", "end"), List.copyOf(entries.keySet()));
+        Assertions.assertEquals(List.of("/a", "/b"), entries.get("paths"));
+        Assertions.assertEquals(List.of(Map.of("url", "https://host:8443", "enabled", "true"),
+                Map.of("url", "db:5432")), entries.get("routes"));
+        Assertions.assertEquals("value", entries.get("-suffix"));
+        Assertions.assertEquals("done", entries.get("end"));
+    }
+
+    @Test
+    void warnsWithoutLoggingIgnoredScalarContents() throws Exception {
+        Logger logger = (Logger) DefaultConfigLoader.logger;
+        Level previous = logger.getLevel();
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            logger.setLevel(Level.WARN);
+            Assertions.assertEquals(Map.of("privateKey", "|", "next", "privateValue"),
+                    parseNested("\n  privateKey: |\n    privateText\n  next: privateValue\n    privateText"));
+            Assertions.assertEquals(2, events.list.size());
+            for (ILoggingEvent event : events.list) {
+                Assertions.assertEquals(Level.WARN, event.getLevel());
+                Assertions.assertFalse(event.getFormattedMessage().contains("private"));
+            }
+        } finally {
+            logger.setLevel(previous);
+            logger.detachAppender(events);
+            events.stop();
+        }
     }
 
     @Test
