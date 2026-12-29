@@ -25,7 +25,7 @@ public class TokenSchema {
             ref = SharedVariableSchema.class
     )
     @JsonProperty(SHARED_VARIABLES)
-    private SharedVariableSchema sharedVariables = new SharedVariableSchema();
+    private volatile SharedVariableSchema sharedVariables = new SharedVariableSchema();
 
 
     @ObjectField(
@@ -53,6 +53,11 @@ public class TokenSchema {
 
     public SharedVariableSchema getSharedVariables() {
         return sharedVariables;
+    }
+
+    /** Publish only completed refreshes. Readers may still be using the previous variables. */
+    public void publishSharedVariables(SharedVariableSchema variables) {
+        this.sharedVariables = variables;
     }
 
     public RequestSchema getTokenRequest() {

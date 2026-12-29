@@ -1,6 +1,7 @@
 package com.networknt.token.exchange;
 
 import tools.jackson.core.JacksonException;
+import com.networknt.client.ClientConfig;
 import com.networknt.config.Config;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -10,6 +11,7 @@ import java.net.URISyntaxException;
 import java.net.URLEncoder;
 import java.net.http.HttpRequest;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.Map;
 import java.util.stream.Collectors;
 
@@ -88,6 +90,6 @@ public class HttpTokenRequestBuilder {
     }
 
     public HttpRequest build() {
-        return this.httpRequestBuilder.build();
+        return this.httpRequestBuilder.timeout(Duration.ofMillis(ClientConfig.get().getRequest().getTimeout())).build();
     }
 }

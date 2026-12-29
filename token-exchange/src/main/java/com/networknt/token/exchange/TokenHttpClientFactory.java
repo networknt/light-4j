@@ -24,6 +24,9 @@ import java.time.Duration;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.Properties;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 /**
  * Handles creation and caching of HTTP clients and requests for token services.
@@ -84,19 +87,33 @@ public class TokenHttpClientFactory {
                 .build();
     }
 
+    HttpResponse<String> exchange(RequestSchema schema, HttpRequest request) throws InterruptedException {
+        if (schema.isCacheHttpClient()) {
+            return send(getOrCreateClient(schema), request);
+        }
+        try (var client = getOrCreateClient(schema)) {
+            return send(client, request);
+        }
+    }
+
     /**
      * Sends an HTTP request and returns the response.
      */
     public HttpResponse<String> send(final HttpClient client, final HttpRequest request) throws InterruptedException {
+        // On JDK 25 the request timeout alone stops at the response headers.
+        var timeout = request.timeout().orElseGet(() -> Duration.ofMillis(ClientConfig.get().getRequest().getTimeout()));
+        var response = client.sendAsync(request, HttpResponse.BodyHandlers.ofString());
         try {
-            final var response = client.send(request, HttpResponse.BodyHandlers.ofString());
-            if (LOG.isTraceEnabled()) {
-                LOG.trace("Response status: {}, body: {}", response.statusCode(), response.body());
-            }
-            return response;
-
-        } catch (IOException e) {
-            LOG.error("Failed to send request to {}: {}", request.uri(), e.getMessage());
+            return response.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (InterruptedException e) {
+            response.cancel(true);
+            throw e;
+        } catch (TimeoutException _) {
+            response.cancel(true);
+            LOG.error("Token provider timed out after {} ms", timeout.toMillis());
+            throw new TokenRequestException(request);
+        } catch (ExecutionException e) {
+            LOG.error("Token provider request failed ({})", e.getCause().getClass().getSimpleName());
             throw new TokenRequestException(request);
         }
     }

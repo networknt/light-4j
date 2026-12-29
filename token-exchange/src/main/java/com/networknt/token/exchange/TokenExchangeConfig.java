@@ -18,6 +18,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.stream.Stream;
 
 @ConfigSchema(
         configKey = "token-exchange",
@@ -259,7 +260,44 @@ public class TokenExchangeConfig {
     }
 
     private void setTokenSchemas(Map<String, TokenSchema> tokenSchemas) {
+        if (enabled && tokenSchemas != null) {
+            tokenSchemas.forEach(TokenExchangeConfig::validateTokenReuse);
+        }
         this.tokenSchemas = tokenSchemas;
+    }
+
+    private static void validateTokenReuse(String name, TokenSchema schema) {
+        if (schema == null || schema.getTokenRequest() == null) {
+            return;
+        }
+        var request = schema.getTokenRequest();
+        var refs = Stream.concat(VariableResolver.references(request.getHeaders()),
+                VariableResolver.references(request.getBody())).toList();
+        var caller = refs.stream().filter(VariableResolver::isRequestReference).findFirst();
+        if (caller.isEmpty()) {
+            return;
+        }
+        var source = schema.getTokenSource();
+        if (source != null) {
+            var inputs = refs.stream().filter(ref -> !VariableResolver.isRequestReference(ref))
+                    .map(VariableResolver::extractVariableName).toList();
+            boolean carriesState = Stream.of(source.getHeaders(), source.getBody())
+                    .filter(mappings -> mappings != null)
+                    .flatMap(List::stream)
+                    .map(mapping -> {
+                        if (mapping == null || mapping.getDestination() == null) {
+                            throw new IllegalArgumentException("Missing source destination in token schema " + name);
+                        }
+                        return VariableResolver.extractDestinationVariable(mapping.getDestination());
+                    })
+                    .anyMatch(inputs::contains);
+            if (carriesState) {
+                throw new IllegalArgumentException("Caller-dependent token schema " + name
+                        + " cannot reuse a provider response variable in its next request");
+            }
+        }
+        logger.warn("Token schema {} references {}. Each request calls the provider regardless of tokenTtl.",
+                name, caller.get());
     }
 
     private void setPathAuthMappings(Map<String, AuthType> pathAuthMappings) {
