@@ -100,25 +100,21 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
 
     private static UnifiedPathPrefixAuth selectPolicy(UnifiedSecurityConfig config, String path) {
         if (config.getPathPrefixAuths() == null) return null;
-        String apiKeyPath = PathPolicy.normalizePath(path);
-        boolean earlierPolicy = false;
-        for (UnifiedPathPrefixAuth policy : config.getPathPrefixAuths()) {
-            if (policy.isApikey() && !requiresAuthorization(policy) && policy.getHmacProfile() == null) {
-                if (PathPolicy.matchesPathPrefix(apiKeyPath, PathPolicy.normalizePath(policy.getPrefix()))) {
-                    // An alternate spelling must not select a key in place of an earlier authentication rule.
-                    return earlierPolicy ? null : policy;
-                }
-            } else if (UnifiedSecurityConfig.matchesPathPrefix(path, policy.getPrefix())) {
-                return policy;
-            } else if (PathPolicy.matchesPathPrefix(apiKeyPath, policy.getPrefix())) {
-                earlierPolicy = true;
+        String normalizedPath = PathPolicy.normalizePath(path);
+        UnifiedPathPrefixAuth raw = null;
+        UnifiedPathPrefixAuth normalized = null;
+        for (UnifiedPathPrefixAuth rule : config.getPathPrefixAuths()) {
+            if (raw == null && PathPolicy.matchesPathPrefix(path, rule.getPrefix())) {
+                raw = rule;
             }
+            if (normalized == null && PathPolicy.matchesPathPrefix(normalizedPath, PathPolicy.normalizePath(rule.getPrefix()))) {
+                normalized = rule;
+            }
+            if (raw != null && normalized != null) break;
         }
-        return null;
-    }
-
-    private static boolean requiresAuthorization(UnifiedPathPrefixAuth policy) {
-        return policy.isBasic() || policy.isJwt() || policy.isSjwt() || policy.isSwt();
+        // A normalized-only API key match cannot displace an existing raw-path requirement.
+        if (normalized == null || (raw != null && UnifiedSecurityConfig.isApiKeyOnly(normalized))) return raw;
+        return normalized;
     }
 
     private Status authenticate(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy) throws Exception {
@@ -132,7 +128,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         }
 
         // Preserve Authorization precedence over API keys on mixed prefixes.
-        if (!requiresAuthorization(policy)) {
+        if (!UnifiedSecurityConfig.requiresAuthorization(policy)) {
             if (policy.isApikey()) {
                 return invoke(API_KEY, ApiKeyHandler.class, handler ->
                         handler.handleRequiredApiKey(exchange, path) ? null : new Status(API_KEY_MISMATCH, path));

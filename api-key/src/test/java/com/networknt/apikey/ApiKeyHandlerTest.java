@@ -86,6 +86,45 @@ public class ApiKeyHandlerTest {
     }
 
     @Test
+    void missingHashedHeaderSkipsTheEntryWithoutAnException() throws Exception {
+        var config = ApiKeyConfig.load();
+        var previous = config.isHashEnabled();
+        var log = (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(ApiKeyHandler.class);
+        var events = new ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent>();
+        events.start();
+        log.addAppender(events);
+        try (var client = java.net.http.HttpClient.newHttpClient()) {
+            config.setHashEnabled(true);
+            assertPath(client, "/test1", null, 401);
+            Assertions.assertTrue(events.list.stream().noneMatch(event -> event.getThrowableProxy() != null
+                    || event.getFormattedMessage().contains("verification failed")));
+        } finally {
+            config.setHashEnabled(previous);
+            log.detachAppender(events);
+            events.stop();
+        }
+    }
+
+    @Test
+    void validKeyReachesNextHandlerWithOriginalPath() throws Exception {
+        var handler = new ApiKeyHandler();
+        handler.setNext(exchange -> exchange.getResponseSender().send(exchange.getRequestPath()));
+        var local = Undertow.builder().addHttpListener(0, "127.0.0.1").setHandler(handler).build();
+        local.start();
+        try (var client = java.net.http.HttpClient.newHttpClient()) {
+            int port = ((java.net.InetSocketAddress) local.getListenerInfo().getFirst().getAddress()).getPort();
+            String path = "//test1/item";
+            var request = java.net.http.HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                    .header("x-gateway-apikey", "abcdefg").timeout(java.time.Duration.ofSeconds(5)).build();
+            var response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofString());
+            Assertions.assertEquals(200, response.statusCode());
+            Assertions.assertEquals(path, response.body());
+        } finally {
+            local.stop();
+        }
+    }
+
+    @Test
     void siblingPathsRequireTheirOwnGrant() throws Exception {
         try (var client = java.net.http.HttpClient.newHttpClient()) {
             Assertions.assertAll(
