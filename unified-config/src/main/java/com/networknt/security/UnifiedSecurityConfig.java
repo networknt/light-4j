@@ -165,11 +165,35 @@ public class UnifiedSecurityConfig {
         return PathPolicy.matchesPathPrefix(path, prefix);
     }
 
+    /** Check both configured and normalized paths so validation covers either routing view. */
+    public static boolean prefixesOverlap(String first, String second) {
+        if (matchesPathPrefix(first, second) || matchesPathPrefix(second, first)) return true;
+        String left = PathPolicy.normalizePath(first);
+        String right = PathPolicy.normalizePath(second);
+        return matchesPathPrefix(left, right) || matchesPathPrefix(right, left);
+    }
+
+    /** A standalone key policy cannot replace an Authorization or HMAC requirement. */
+    public static boolean isApiKeyOnly(UnifiedPathPrefixAuth rule) {
+        return rule.isApikey() && rule.getHmacProfile() == null && !requiresAuthorization(rule);
+    }
+
+    public static boolean requiresAuthorization(UnifiedPathPrefixAuth rule) {
+        return rule.isBasic() || rule.isJwt() || rule.isSjwt() || rule.isSwt();
+    }
+
+    private static void validateKeyPrefix(UnifiedPathPrefixAuth rule, int index) {
+        String prefix = rule.getPrefix();
+        if (isApiKeyOnly(rule) && (prefix == null || !prefix.equals(PathPolicy.normalizePath(prefix)))) {
+            throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "].prefix must be canonical for an API-key-only rule.");
+        }
+    }
+
     /** Anonymous and HMAC paths must be disjoint regardless of which prefix is more specific. */
     public void validateAnonymousOverlap(String protectedPrefix, String rulePath) {
         if (anonymousPrefixes == null) return;
         for (String anonymous : anonymousPrefixes) {
-            if (matchesPathPrefix(anonymous, protectedPrefix) || matchesPathPrefix(protectedPrefix, anonymous)) {
+            if (prefixesOverlap(anonymous, protectedPrefix)) {
                 throw new ConfigException(rulePath + " overlaps anonymous prefix " + anonymous + '.');
             }
         }
@@ -188,6 +212,11 @@ public class UnifiedSecurityConfig {
     }
 
     public void setPathPrefixAuths(List<UnifiedPathPrefixAuth> pathPrefixAuths) {
+        if (pathPrefixAuths != null) {
+            for (int i = 0; i < pathPrefixAuths.size(); i++) {
+                validateKeyPrefix(pathPrefixAuths.get(i), i);
+            }
+        }
         this.pathPrefixAuths = pathPrefixAuths;
     }
 
@@ -326,6 +355,7 @@ public class UnifiedSecurityConfig {
             if (value.get(SWT_SERVICE_IDS) != null) {
                 unifiedPathPrefixAuth.setSwtServiceIds(parseServiceIds(value.get(SWT_SERVICE_IDS), SWT_SERVICE_IDS));
             }
+            validateKeyPrefix(unifiedPathPrefixAuth, index);
             pathPrefixAuths.add(unifiedPathPrefixAuth);
         }
         return pathPrefixAuths;
@@ -354,8 +384,7 @@ public class UnifiedSecurityConfig {
 
             for (int earlier = 0; earlier < index; earlier++) {
                 String earlierPrefix = pathPrefixAuths.get(earlier).getPrefix();
-                if (matchesPathPrefix(rule.getPrefix(), earlierPrefix)
-                        || matchesPathPrefix(earlierPrefix, rule.getPrefix()))
+                if (prefixesOverlap(rule.getPrefix(), earlierPrefix))
                     throw new ConfigException(path + " is shadowed by earlier prefix " + earlierPrefix + '.');
             }
             validateAnonymousOverlap(rule.getPrefix(), path);

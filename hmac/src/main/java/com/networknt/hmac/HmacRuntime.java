@@ -119,8 +119,7 @@ public final class HmacRuntime {
 
             for (int earlier = 0; earlier < index; earlier++) {
                 String earlierPrefix = rules.get(earlier).getPrefix();
-                if (UnifiedSecurityConfig.matchesPathPrefix(rule.getPrefix(), earlierPrefix)
-                        || UnifiedSecurityConfig.matchesPathPrefix(earlierPrefix, rule.getPrefix()))
+                if (UnifiedSecurityConfig.prefixesOverlap(rule.getPrefix(), earlierPrefix))
                     throw new ConfigException(path + " is shadowed by earlier prefix " + earlierPrefix + '.');
             }
             config.validateAnonymousOverlap(rule.getPrefix(), path);

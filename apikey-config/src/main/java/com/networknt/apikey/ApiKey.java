@@ -2,6 +2,7 @@ package com.networknt.apikey;
 
 import com.networknt.config.ConfigInjection;
 import com.networknt.config.schema.StringField;
+import com.networknt.utility.PathPolicy;
 
 public class ApiKey {
 
@@ -21,6 +22,20 @@ public class ApiKey {
             configFieldName = "apiKey"
     )
     String apiKey;
+
+    ApiKey copy() {
+        ApiKey copy = new ApiKey();
+        copy.pathPrefix = pathPrefix;
+        copy.headerName = headerName;
+        // Already decrypted by setApiKey.
+        copy.apiKey = apiKey;
+        return copy;
+    }
+
+    /** Matching view only. Consumers of getPathPrefix retain the configured spelling. */
+    public String normalizedPathPrefix() {
+        return PathPolicy.normalizePath(pathPrefix);
+    }
 
     public String getPathPrefix() {
         return pathPrefix;

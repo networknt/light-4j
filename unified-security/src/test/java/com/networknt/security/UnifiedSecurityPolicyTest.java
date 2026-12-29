@@ -168,7 +168,7 @@ class UnifiedSecurityPolicyTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"basic", "apikey"})
+    @ValueSource(strings = {"basic", "apikey", "/apikey/item", "apikey%2Fitem"})
     void rejectedCredentialsNeverReachNextHandler(String path) throws Exception {
         AtomicInteger calls = new AtomicInteger();
         unified.setNext(exchange -> calls.incrementAndGet());
@@ -280,6 +280,82 @@ class UnifiedSecurityPolicyTest {
             }
         });
         assertEquals(401, unified.verifyUnifiedSecurity(request("basic", BASIC)).getStatusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"//apikey/item", "/apikey%2Fitem", "/apikey%5Citem", "/apikey%3Bv=1/item"})
+    void equivalentApiKeyPathsPreserveTheDownstreamPath(String path) throws Exception {
+        var exchange = request("apikey", null);
+        exchange.setRequestPath(path);
+        var standalone = (ApiKeyHandler) handlers.get("apikey");
+        assertTrue(standalone.handleRequiredApiKey(exchange, path));
+        assertNull(unified.verifyUnifiedSecurity(exchange));
+        assertEquals(path, exchange.getRequestPath());
+    }
+
+    @Test
+    void normalizedApiKeyPolicyHonorsRuleOrder() throws Exception {
+        var config = UnifiedSecurityConfig.load();
+        var key = Map.<String, Object>of("prefix", "/apikey/item", "apikey", true);
+        var jwt = Map.<String, Object>of("prefix", "/apikey", "jwt", true);
+        var exchange = request("apikey", null);
+        exchange.setRequestPath("/apikey/item");
+        config.setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(key, jwt)));
+        assertNull(unified.verifyUnifiedSecurity(exchange));
+        config.setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(jwt, key)));
+        assertNotNull(unified.verifyUnifiedSecurity(exchange));
+        exchange.setRequestPath("//apikey/item");
+        assertNotNull(unified.verifyUnifiedSecurity(exchange));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"sjwt", "basic", "apikey", "jwt"})
+    void differentRawAndNormalizedRulesAreAmbiguous(String scheme) throws Exception {
+        var specific = Map.<String, Object>of("prefix", "/apikey/item", scheme, true);
+        var parent = Map.<String, Object>of("prefix", "/apikey", "jwt", true);
+        var config = UnifiedSecurityConfig.load();
+        config.setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(specific, parent)));
+        var exchange = request("apikey", JWT);
+        exchange.setRequestPath("/apikey/item%2Fx");
+        assertAmbiguous(exchange);
+
+        // When both views select the same first rule, its normal authentication still applies.
+        config.setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(parent, specific)));
+        assertNull(unified.verifyUnifiedSecurity(exchange));
+        assertEquals("jwt", verifiedBy);
+    }
+
+    @Test
+    void normalizedPrefixAndRawFallbackAreAmbiguous() throws Exception {
+        var jwt = Map.<String, Object>of("prefix", "/apikey//item", "jwt", true);
+        var key = Map.<String, Object>of("prefix", "/apikey", "apikey", true);
+        var fallback = Map.<String, Object>of("prefix", "/", "jwt", true);
+        UnifiedSecurityConfig.load().setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(jwt, key, fallback)));
+        var exchange = request("apikey", JWT);
+        exchange.setRequestPath("//apikey/item");
+        assertAmbiguous(exchange);
+    }
+
+    @Test
+    void conflictingNonKeyPoliciesStopTheHandlerChain() throws Exception {
+        var jwt = Map.<String, Object>of("prefix", "/reports/internal", "jwt", true);
+        var fallback = Map.<String, Object>of("prefix", "/", "sjwt", true);
+        UnifiedSecurityConfig.load().setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(jwt, fallback)));
+        assertAmbiguous(request("reports//internal", JWT));
+        var calls = new AtomicInteger();
+        unified.setNext(exchange -> calls.incrementAndGet());
+        String response = sendRaw("/reports//internal");
+        assertTrue(response.startsWith("HTTP/1.1 400 "), response);
+        assertTrue(response.contains("ERR10099"), response);
+        assertEquals(0, calls.get());
+    }
+
+    private void assertAmbiguous(HttpServerExchange exchange) throws Exception {
+        var result = unified.verifyUnifiedSecurity(exchange);
+        assertNotNull(result);
+        assertEquals(400, result.getStatusCode());
+        assertEquals("ERR10099", result.getCode());
+        assertNull(verifiedBy);
     }
 
     @Test
