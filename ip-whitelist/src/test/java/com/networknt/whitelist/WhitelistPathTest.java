@@ -18,6 +18,7 @@ package com.networknt.whitelist;
 
 import com.networknt.config.Config;
 import com.networknt.config.ConfigException;
+import io.undertow.Undertow;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -25,6 +26,12 @@ import org.junit.jupiter.params.provider.Arguments;
 import org.junit.jupiter.params.provider.MethodSource;
 
 import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -109,6 +116,45 @@ class WhitelistPathTest {
             cache.putInConfigCache(name, Map.of("enabled", true, "defaultAllow", true,
                     "paths", Map.of("/admin", List.of("192.0.2.1"))));
             assertTrue(handler.isAllowed(peer, "/admin", WhitelistConfig.load()));
+        } finally {
+            cache.putInConfigCache(name, original);
+            WhitelistConfig.load();
+        }
+    }
+
+    @Test
+    void disabledHandlerForwardsRequestsUntilReEnabled() throws Exception {
+        Config cache = Config.getInstance();
+        String name = WhitelistConfig.CONFIG_NAME;
+        var original = cache.getJsonMapConfig(name);
+        var enabled = Map.of("enabled", true, "defaultAllow", false, "paths", Map.of());
+        try (var client = HttpClient.newHttpClient()) {
+            cache.putInConfigCache(name, enabled);
+            var whitelist = new WhitelistHandler();
+            whitelist.setNext(exchange -> exchange.getResponseSender().send("forwarded"));
+            var server = Undertow.builder().addHttpListener(0, "127.0.0.1").setHandler(whitelist).build();
+            server.start();
+            try {
+                int port = ((InetSocketAddress) server.getListenerInfo().getFirst().getAddress()).getPort();
+                var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/admin"))
+                        .timeout(Duration.ofSeconds(10)).build();
+                var body = HttpResponse.BodyHandlers.ofString();
+                assertEquals(403, client.send(request, body).statusCode());
+
+                cache.putInConfigCache(name, Map.of("enabled", false, "defaultAllow", false, "paths", Map.of()));
+                var response = client.send(request, body);
+                assertEquals(200, response.statusCode());
+                assertEquals("forwarded", response.body());
+
+                cache.putInConfigCache(name, Map.of("enabled", true, "defaultAllow", false,
+                        "paths", Map.of("/admin", List.of())));
+                assertEquals(500, client.send(request, body).statusCode());
+
+                cache.putInConfigCache(name, enabled);
+                assertEquals(403, client.send(request, body).statusCode());
+            } finally {
+                server.stop();
+            }
         } finally {
             cache.putInConfigCache(name, original);
             WhitelistConfig.load();

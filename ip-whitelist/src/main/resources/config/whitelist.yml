@@ -15,7 +15,9 @@ defaultAllow: ${whitelist.defaultAllow:true}
 # Prefixes and request paths use the same separators and ignore path parameters.
 # Prefixes must be unique after normalization.
 # When enabled, each nonblank prefix requires a non-empty list of IP rules.
-# A rejected list on reload leaves the last valid enabled policy in effect.
+# While enabled, the whitelist keeps its current policy if a reload rejects an IP list.
+# Disabling the whitelist clears that policy and forwards requests to the next handler.
+# Re-enabling with an invalid list causes requests through this handler to fail with HTTP 500.
 paths: ${whitelist.paths:}
 # The following format is the YAML format suitable for externalized values.yml in local filesystem.
 #  /health/com.networknt.petstore-1.0.0:
