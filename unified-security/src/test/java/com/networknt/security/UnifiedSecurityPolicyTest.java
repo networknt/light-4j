@@ -1,5 +1,8 @@
 package com.networknt.security;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.networknt.apikey.ApiKeyHandler;
 import com.networknt.basicauth.BasicAuthHandler;
 import com.networknt.client.oauth.TokenInfo;
@@ -64,6 +67,9 @@ class UnifiedSecurityPolicyTest {
                         Map.of("prefix", "/basic", "basic", true),
                         Map.of("prefix", "/apikey", "apikey", true),
                         Map.of("prefix", "/healthcare", "jwt", true),
+                        Map.of("prefix", "/dual", "jwt", true, "sjwt", true),
+                        Map.of("prefix", "/both", "jwt", true, "swt", true),
+                        Map.of("prefix", "/mixed", "basic", true, "apikey", true),
                         Map.of("prefix", "/empty"))));
         register(true);
     }
@@ -93,7 +99,7 @@ class UnifiedSecurityPolicyTest {
             public boolean isEnabled() { return enabled; }
             public List<String> getSpecScopes(HttpServerExchange exchange, Map<String, Object> audit) { return List.of(); }
             public Status handleSwt(HttpServerExchange exchange, String path, List<String> ids) {
-                assertEquals(SWT, exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION));
+                assertTrue(List.of(SWT, JWT).contains(exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION)));
                 verifiedBy = "swt";
                 return null;
             }
@@ -153,7 +159,8 @@ class UnifiedSecurityPolicyTest {
         register(false);
         Status result = unified.verifyUnifiedSecurity(request(alias, credentials(alias)));
         assertNotNull(result);
-        assertEquals("ERR10065", result.getCode());
+        assertEquals(500, result.getStatusCode());
+        assertEquals("ERR10101", result.getCode());
         assertNull(verifiedBy);
     }
 
@@ -401,8 +408,49 @@ class UnifiedSecurityPolicyTest {
     }
 
     @Test
-    void rejectsJwtOnSwtOnlyPath() throws Exception {
-        assertEquals("ERR12003", unified.verifyUnifiedSecurity(request("swt", JWT)).getCode());
+    void introspectsJwtOnSwtOnlyPath() throws Exception {
+        assertNull(unified.verifyUnifiedSecurity(request("swt", JWT)));
+        assertEquals("swt", verifiedBy);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"jwt", "swt"})
+    void usesFormatWhenBothBearerMethodsAreAllowed(String alias) throws Exception {
+        assertNull(unified.verifyUnifiedSecurity(request("both", credentials(alias))));
+        assertEquals(alias, verifiedBy);
+    }
+
+    @Test
+    void mixedPolicyStillRequiresAuthorization() throws Exception {
+        var exchange = request("mixed", null);
+        exchange.getRequestHeaders().put(new HttpString("X-Key"), "fixture");
+        assertEquals("ERR10002", unified.verifyUnifiedSecurity(exchange).getCode());
+        assertNull(unified.verifyUnifiedSecurity(request("mixed", BASIC)));
+    }
+
+    @ParameterizedTest
+    @CsvSource({"Basic,Basic", "bEaReR,Bearer", "private-scheme,other"})
+    void rejectionLogsOnlyPrefixAndKnownScheme(String scheme, String expected) throws Exception {
+        var logger = (Logger) UnifiedSecurityHandler.logger;
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            assertNotNull(unified.verifyUnifiedSecurity(request("empty/private-path", scheme + " private-token")));
+            var messages = events.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
+            assertTrue(messages.stream().anyMatch(m -> m.contains("prefix=/empty scheme=" + expected)));
+            assertFalse(messages.stream().anyMatch(m -> m.contains("private-")));
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
+    }
+
+    @Test
+    void malformedJwtCannotSelectEitherVerifier() throws Exception {
+        Status status = unified.verifyUnifiedSecurity(request("dual", JWT));
+        assertEquals(401, status.getStatusCode());
+        assertEquals("ERR10000", status.getCode());
         assertNull(verifiedBy);
     }
 
@@ -621,7 +669,9 @@ class UnifiedSecurityPolicyTest {
     @Test
     void missingRequiredHandlerIsAnError() throws Exception {
         handlers.remove("jwt");
-        assertEquals("ERR11200", unified.verifyUnifiedSecurity(request("jwt", JWT)).getCode());
+        Status status = unified.verifyUnifiedSecurity(request("jwt", JWT));
+        assertEquals(500, status.getStatusCode());
+        assertEquals("ERR10101", status.getCode());
     }
 
     @Test
