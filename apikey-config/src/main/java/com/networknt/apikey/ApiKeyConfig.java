@@ -11,8 +11,10 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.networknt.server.ModuleRegistry;
+import com.networknt.utility.PathPolicy;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -134,6 +136,7 @@ public class ApiKeyConfig {
     }
 
     public void setPathPrefixAuths(List<ApiKey> pathPrefixAuths) {
+        if (pathPrefixAuths != null) normalizePrefixes(pathPrefixAuths);
         this.pathPrefixAuths = pathPrefixAuths;
     }
 
@@ -191,9 +194,8 @@ public class ApiKeyConfig {
         List<ApiKey> pathPrefixAuths = new ArrayList<>();
         for (int index = 0; index < values.size(); index++) {
             Map<String, Object> value = values.get(index);
-            if (value == null || !(value.get(PATH_PREFIX) instanceof String prefix) || !prefix.startsWith("/")) {
-                throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "]." + PATH_PREFIX
-                        + " must be a string starting with /. Use / for all absolute paths.");
+            if (value == null || !(value.get(PATH_PREFIX) instanceof String prefix)) {
+                throw invalidPrefix(index);
             }
             ApiKey apiKey = new ApiKey();
             apiKey.setPathPrefix(prefix);
@@ -201,6 +203,36 @@ public class ApiKeyConfig {
             apiKey.setApiKey((String) value.get(API_KEY));
             pathPrefixAuths.add(apiKey);
         }
+        normalizePrefixes(pathPrefixAuths);
         return pathPrefixAuths;
+    }
+
+    private static ConfigException invalidPrefix(int index) {
+        return new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "]." + PATH_PREFIX
+                + " must be a string starting with /. Use / for all absolute paths.");
+    }
+
+    private static void normalizePrefixes(List<ApiKey> rules) {
+        Map<String, Integer> firstIndex = new HashMap<>();
+        List<String> prefixes = new ArrayList<>(rules.size());
+        for (int index = 0; index < rules.size(); index++) {
+            String prefix = rules.get(index).getPathPrefix();
+            if (prefix == null || !prefix.startsWith("/")) {
+                throw invalidPrefix(index);
+            }
+            String normalized = PathPolicy.normalizePath(prefix);
+            // Multiple keys may intentionally share a prefix. Do not silently combine distinct policies.
+            Integer first = firstIndex.putIfAbsent(normalized, index);
+            if (first != null && !prefix.equals(rules.get(first).getPathPrefix())) {
+                throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "]." + PATH_PREFIX
+                        + " normalizes to the same path as " + PATH_PREFIX_AUTHS + "[" + first + "]." + PATH_PREFIX
+                        + ". Use identical prefixes for multiple keys on one path.");
+            }
+            prefixes.add(normalized);
+        }
+        // Validate the entire list before modifying any programmatically supplied entry.
+        for (int index = 0; index < rules.size(); index++) {
+            rules.get(index).setPathPrefix(prefixes.get(index));
+        }
     }
 }

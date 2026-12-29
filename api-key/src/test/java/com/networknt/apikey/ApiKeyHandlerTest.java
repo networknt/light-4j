@@ -76,6 +76,16 @@ public class ApiKeyHandlerTest {
     }
 
     @Test
+    void equivalentPathsRequireAnApiKey() throws Exception {
+        try (var client = java.net.http.HttpClient.newHttpClient()) {
+            for (String path : java.util.List.of("/test1/item", "//test1/item", "/test1%2Fitem", "/test1%5Citem", "/test1%3Bv=1/item")) {
+                assertPath(client, path, null, 401);
+                assertPath(client, path, "wrong", 401);
+            }
+        }
+    }
+
+    @Test
     void siblingPathsRequireTheirOwnGrant() throws Exception {
         try (var client = java.net.http.HttpClient.newHttpClient()) {
             Assertions.assertAll(

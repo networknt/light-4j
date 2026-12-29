@@ -168,7 +168,7 @@ class UnifiedSecurityPolicyTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"basic", "apikey"})
+    @ValueSource(strings = {"basic", "apikey", "/apikey/item", "apikey%2Fitem"})
     void rejectedCredentialsNeverReachNextHandler(String path) throws Exception {
         AtomicInteger calls = new AtomicInteger();
         unified.setNext(exchange -> calls.incrementAndGet());
@@ -280,6 +280,32 @@ class UnifiedSecurityPolicyTest {
             }
         });
         assertEquals(401, unified.verifyUnifiedSecurity(request("basic", BASIC)).getStatusCode());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"//apikey/item", "/apikey%2Fitem", "/apikey%5Citem", "/apikey%3Bv=1/item"})
+    void equivalentApiKeyPathsPreserveTheDownstreamPath(String path) throws Exception {
+        var exchange = request("apikey", null);
+        exchange.setRequestPath(path);
+        var standalone = (ApiKeyHandler) handlers.get("apikey");
+        assertTrue(standalone.handleApiKey(exchange, path));
+        assertNull(unified.verifyUnifiedSecurity(exchange));
+        assertEquals(path, exchange.getRequestPath());
+    }
+
+    @Test
+    void normalizedApiKeyPolicyHonorsRuleOrder() throws Exception {
+        var config = UnifiedSecurityConfig.load();
+        var key = Map.<String, Object>of("prefix", "/apikey//item", "apikey", true);
+        var jwt = Map.<String, Object>of("prefix", "/apikey", "jwt", true);
+        var exchange = request("apikey", null);
+        exchange.setRequestPath("/apikey/item");
+        config.setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(key, jwt)));
+        assertNull(unified.verifyUnifiedSecurity(exchange));
+        config.setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(jwt, key)));
+        assertNotNull(unified.verifyUnifiedSecurity(exchange));
+        exchange.setRequestPath("//apikey/item");
+        assertNotNull(unified.verifyUnifiedSecurity(exchange));
     }
 
     @Test
