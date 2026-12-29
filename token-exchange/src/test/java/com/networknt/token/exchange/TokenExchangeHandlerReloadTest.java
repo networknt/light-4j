@@ -149,6 +149,43 @@ class TokenExchangeHandlerReloadTest {
     }
 
     @Test
+    void reloadCanDisableExchangeWithConflictingPrefixes() throws Exception {
+        assertEquals("initial", exchange("first"));
+        var paths = Map.of("/first", "BASIC", "//first", "JWT_BEARER");
+        cache.putInConfigCache(NAME, Map.of("enabled", false, "pathAuthMappings", paths));
+        assertEquals("unchanged", exchange("first"));
+        cache.putInConfigCache(NAME, Map.of("enabled", true, "pathAuthMappings", paths));
+        assertThrows(IllegalArgumentException.class, () -> TokenExchangeConfig.load());
+    }
+
+    @Test
+    void rejectedReloadLogsOnlySafePrefixDetails() {
+        TokenExchangeConfig.load();
+        var logger = (Logger) LoggerFactory.getLogger(TokenExchangeConfig.class);
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            var paths = Map.of("/first", "BASIC", "//first", "JWT_BEARER");
+            cache.putInConfigCache(NAME, Map.of("enabled", true, "pathAuthMappings", paths));
+            TokenExchangeConfig.load();
+            TokenExchangeConfig.load();
+            cache.putInConfigCache(NAME, Map.of("enabled", true, "defaultAuthType", "PRIVATE_VALUE"));
+            TokenExchangeConfig.load();
+
+            var messages = events.list.stream().map(ILoggingEvent::getFormattedMessage)
+                    .filter(message -> message.contains("Rejected token exchange reload")).toList();
+            assertEquals(2, messages.size());
+            assertTrue(messages.getFirst().contains("Duplicate pathAuthMappings prefix after normalization: /first"));
+            assertTrue(messages.getLast().contains("IllegalArgumentException"));
+            assertTrue(events.list.stream().noneMatch(event -> event.getFormattedMessage().contains("PRIVATE_VALUE")));
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
+    }
+
+    @Test
     void duplicateNormalizedPrefixesKeepActiveConfigurationOnReload() throws Exception {
         assertEquals("initial", exchange("first"));
         reload(Map.of("/first", "BASIC", "//first", "JWT_BEARER"), Map.of("first", "one"), Map.of("one", schema("bad")));

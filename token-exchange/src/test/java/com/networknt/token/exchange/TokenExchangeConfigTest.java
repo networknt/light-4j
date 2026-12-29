@@ -74,14 +74,22 @@ class TokenExchangeConfigTest {
     }
 
     @Test
+    void disabledConfigurationDefersPrefixValidationUntilActivation() {
+        var paths = Map.of("/files", "basic", "//files", "jwt_bearer", ";v=1", "basic");
+        assertFalse(load(Map.of("enabled", false, "pathAuthMappings", paths)).isEnabled());
+        Map<String, Object> active = Map.of("enabled", true, "pathAuthMappings", paths);
+        assertThrows(IllegalArgumentException.class, () -> load(active));
+    }
+
+    @Test
     void rejectsPrefixesThatNormalizeToEmpty() {
-        Map<String, Object> values = Map.of("pathAuthMappings", Map.of(";v=1", "basic"));
+        Map<String, Object> values = Map.of("enabled", true, "pathAuthMappings", Map.of(";v=1", "basic"));
         assertThrows(IllegalArgumentException.class, () -> load(values));
     }
 
     @Test
     void rejectsDuplicateNormalizedPrefixes() {
-        Map<String, Object> values = Map.of("pathAuthMappings", Map.of("/files/private", "basic", "/files%2fprivate", "jwt_bearer"));
+        Map<String, Object> values = Map.of("enabled", true, "pathAuthMappings", Map.of("/files/private", "basic", "/files%2fprivate", "jwt_bearer"));
         var error = assertThrows(IllegalArgumentException.class, () -> load(values));
         assertTrue(error.getMessage().contains("/files/private"));
     }
