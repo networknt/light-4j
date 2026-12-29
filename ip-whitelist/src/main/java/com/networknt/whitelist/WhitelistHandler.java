@@ -18,6 +18,7 @@ package com.networknt.whitelist;
 
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.handler.RequestPathValidator;
 import com.networknt.utility.PathPolicy;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
@@ -31,10 +32,13 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.Arrays;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 public class WhitelistHandler implements MiddlewareHandler {
     private static final Logger logger = LoggerFactory.getLogger(WhitelistHandler.class);
     private static final String INVALID_IP_FOR_PATH = "ERR10049";
+
+    private static final Pattern PATH_SEPARATORS = Pattern.compile("(?:[/\\\\]|%2[fF]|%5[cC])++");
 
     private String configName = WhitelistConfig.CONFIG_NAME;
 
@@ -55,6 +59,11 @@ public class WhitelistHandler implements MiddlewareHandler {
     @Override
     public void handleRequest(final HttpServerExchange exchange) throws Exception {
         if(logger.isDebugEnabled()) logger.debug("WhitelistHandler.handleRequest starts.");
+        if (RequestPathValidator.hasDotSegment(exchange)) {
+            setExchangeStatus(exchange, RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
+            exchange.endExchange();
+            return;
+        }
         InetSocketAddress peer = exchange.getSourceAddress();
         String reqPath = exchange.getRequestPath();
         if(logger.isTraceEnabled()) logger.trace("IP = {} request path = {}", peer.toString(), reqPath);
@@ -87,7 +96,11 @@ public class WhitelistHandler implements MiddlewareHandler {
     }
 
     IpAcl findIpAcl(String reqPath, WhitelistConfig config) {
-        for(Map.Entry<String, IpAcl> entry: config.getPrefixAcl().entrySet()) {
+        // Match the separators a downstream service may decode without rewriting the exchange.
+        if (reqPath != null && (reqPath.indexOf('%') >= 0 || reqPath.indexOf('\\') >= 0 || reqPath.contains("//"))) {
+            reqPath = PATH_SEPARATORS.matcher(reqPath).replaceAll("/");
+        }
+        for (Map.Entry<String, IpAcl> entry : config.getPrefixAcl().entrySet()) {
             if (PathPolicy.matchesPathPrefix(reqPath, entry.getKey())) {
                 return entry.getValue();
             }
