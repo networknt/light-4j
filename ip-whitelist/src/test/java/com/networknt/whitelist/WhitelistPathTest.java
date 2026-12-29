@@ -198,7 +198,8 @@ class WhitelistPathTest {
     void malformedListsNameThePath() {
         for (Object value : List.of("192.0.2.1", List.of(123), List.of(" "), List.of("bad"),
                 java.util.Collections.singletonList(null))) {
-            var error = assertThrows(ConfigException.class, () -> load(true, Map.of("/admin", value)));
+            var paths = Map.of("/admin", value);
+            var error = assertThrows(ConfigException.class, () -> load(true, paths));
             assertTrue(error.getMessage().contains("/admin"));
         }
     }
