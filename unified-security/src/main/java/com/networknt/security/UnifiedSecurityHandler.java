@@ -88,18 +88,12 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
                 exchange.getRequestHeaders().remove(header);
             }
         }
-        Status status = verifyPolicy(exchange, config, path);
-        // SWT verification needs the credentials until authentication completes.
-        AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
-        return status;
-    }
-
-    private Status verifyPolicy(HttpServerExchange exchange, UnifiedSecurityConfig config, String path) throws Exception {
         if (RequestPathValidator.hasDotSegment(exchange)) {
             logger.error("Rejected a request path with a dot segment");
             return LightHttpHandler.resolveStatus(RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
         }
         if (config.isAnonymousPath(path)) {
+            AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
             return null;
         }
         PolicySelection selection = selectPolicy(config, path);
@@ -111,7 +105,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
             return LightHttpHandler.resolveStatus(RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
         }
         UnifiedPathPrefixAuth policy = selection.policy();
-        return policy == null ? new Status(MISSING_PATH_PREFIX_AUTH, path) : authenticate(exchange, path, policy);
+        return policy == null ? new Status(MISSING_PATH_PREFIX_AUTH, path) : authenticate(exchange, path, policy, security);
     }
 
     private static String logPrefix(UnifiedPathPrefixAuth rule) {
@@ -146,7 +140,8 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         return new PolicySelection(raw, normalized);
     }
 
-    private Status authenticate(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy) throws Exception {
+    private Status authenticate(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy,
+                                SecurityConfig security) throws Exception {
         if (policy.getHmacProfile() != null) {
             HmacAuthenticationEvidence evidence = exchange.getAttachment(HmacAttachments.AUTHENTICATION_EVIDENCE);
             if (evidence == null || !evidence.matches(policy.getPrefix(), policy.getHmacProfile(), path)) {
@@ -158,6 +153,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
 
         // Preserve Authorization precedence over API keys on mixed prefixes.
         if (!UnifiedSecurityConfig.requiresAuthorization(policy)) {
+            AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
             if (policy.isApikey()) {
                 return invoke(API_KEY, ApiKeyHandler.class, handler ->
                         handler.handleRequiredApiKey(exchange, path) ? null : new Status(API_KEY_MISMATCH, path));
@@ -183,6 +179,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         }
         String scheme = authorization.substring(0, separator);
         if (BASIC_PREFIX.equalsIgnoreCase(scheme) && policy.isBasic()) {
+            AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
             return invoke(BASIC, BasicAuthHandler.class, handler ->
                     handler.handleBasicAuth(exchange, path, authorization) ? null
                             : new Status(INVALID_AUTHORIZATION_HEADER, BASIC_PREFIX));
@@ -190,6 +187,8 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         if (BEARER_PREFIX.equalsIgnoreCase(scheme)) {
             if (StringUtils.isJwtToken(token)) {
                 if (policy.isJwt() || policy.isSjwt()) {
+                    // Scope lookup can forward before handleJwt returns. Preserve claims written afterwards.
+                    AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
                     // Concrete handlers can override isEnabled() and read the inherited config directly.
                     JwtVerifier jwtVerifier = AbstractJwtVerifyHandler.currentVerifier();
                     if (jwtVerifier == null) return new Status(AbstractJwtVerifyHandler.VERIFIER_UNAVAILABLE);
