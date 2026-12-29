@@ -1,5 +1,6 @@
 package com.networknt.router.middleware;
 
+import com.fasterxml.jackson.annotation.JsonAnySetter;
 import com.networknt.config.Config;
 import com.networknt.config.ConfigException;
 import com.networknt.config.schema.BooleanField;
@@ -13,7 +14,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -115,38 +115,46 @@ public class ServiceDictConfig {
     }
 
     private void setMap() {
-        Map<String, String> rawMapping = null;
-        if(mappedConfig.get(MAPPING) != null) {
-            if(mappedConfig.get(MAPPING) instanceof String) {
-                String s = (String)mappedConfig.get(MAPPING);
-                s = s.trim();
-                if(logger.isTraceEnabled()) logger.trace("s = " + s);
-                if(s.startsWith("{")) {
-                    // json map
-                    try {
-                        rawMapping = Config.getInstance().getMapper().readValue(s, Map.class);
-                    } catch (tools.jackson.core.JacksonException e) {
-                        throw new ConfigException("Invalid JSON in serviceDict mapping: " + e.getMessage());
-                    }
-                } else {
-                    Map<String, String> map = new LinkedHashMap<>();
-                    for(String keyValue : s.split(" *& *")) {
-                        String[] pairs = keyValue.split(" *= *", 2);
-                        map.put(pairs[0], pairs.length == 1 ? "" : pairs[1]);
-                    }
-                    rawMapping = map;
+        Object value = mappedConfig.get(MAPPING);
+        if (value == null) return;
+
+        Routes routes;
+        if (value instanceof String mappingString) {
+            String s = mappingString.trim();
+            if (logger.isTraceEnabled()) logger.trace("s = " + s);
+            if (s.startsWith("{")) {
+                try {
+                    routes = Config.getInstance().getMapper().readValue(s, Routes.class);
+                } catch (tools.jackson.core.JacksonException e) {
+                    throw new ConfigException("Invalid JSON in serviceDict mapping: " + e.getMessage());
                 }
-            } else if (mappedConfig.get(MAPPING) instanceof Map) {
-                rawMapping = (Map<String, String>) mappedConfig.get(MAPPING);
             } else {
-                throw new ConfigException("serviceDict mapping must be a string or map");
+                routes = new Routes();
+                for (String keyValue : s.split(" *& *")) {
+                    String[] pairs = keyValue.split(" *= *", 2);
+                    routes.put(pairs[0], pairs.length == 1 ? "" : pairs[1]);
+                }
             }
-            // convert the mapping to internal format.
-            mapping = new HashMap<>();
-            for (Map.Entry<String, String> entry : rawMapping.entrySet()) {
-                mapping.put(HandlerUtils.toInternalKey(entry.getKey()), entry.getValue());
+        } else if (value instanceof Map) {
+            routes = new Routes();
+            ((Map<String, ?>) value).forEach(routes::put);
+        } else {
+            throw new ConfigException("serviceDict mapping must be a string or map");
+        }
+        mapping = Collections.unmodifiableMap(routes.entries);
+    }
+
+    private static final class Routes {
+        private final Map<String, String> entries = new LinkedHashMap<>();
+
+        // Receive each JSON property before a raw map can collapse repeated keys.
+        // Normalized duplicates keep their first prefix position and last service ID.
+        @JsonAnySetter
+        public void put(String key, Object serviceId) {
+            if (serviceId != null && !(serviceId instanceof String)) {
+                throw new ConfigException("serviceDict service ID must be a string");
             }
-            mapping = Collections.unmodifiableMap(mapping);
+            entries.put(HandlerUtils.toInternalKey(key), (String) serviceId);
         }
     }
 
