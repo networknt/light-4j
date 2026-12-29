@@ -15,7 +15,7 @@ anonymousPrefixes: ${unified-security.anonymousPrefixes:}
 #   - /v1/dogs
 #   - /v1/cats
 # format as a string for config server.
-# [{"prefix":"/salesforce","basic":true,"jwt":true,"apikey":true,"jwkServiceIds":"com.networknt.petstore-1.0.0, com.networknt.market-1.0.0"},{"prefix":"/blackrock","basic":true,"jwt":true,"jwkServiceIds":["com.networknt.petstore-1.0.0","com.networknt.market-1.0.0"]}]
+# [{"prefix":"/salesforce","basic":true,"jwt":true,"jwkServiceIds":"com.networknt.petstore-1.0.0, com.networknt.market-1.0.0"},{"prefix":"/blackrock","basic":true,"jwt":true,"jwkServiceIds":["com.networknt.petstore-1.0.0","com.networknt.market-1.0.0"]}]
 # format with YAML for readability
 #    path prefix security configuration.
 #    - prefix: /salesforce
@@ -26,8 +26,8 @@ anonymousPrefixes: ${unified-security.anonymousPrefixes:}
 #      # indicate if the simple jwt (jwt token without scopes) is used. The UnifiedSecurityHandler will pre-parse the jwt token if this is true to
 #      # make decision which verifier will be invoked. If this is false, the UnifiedSecurityHandler will invoke the JwtVerifier to verify the jwt token.
 #      sjwt: true
-#      # indicate if the apikey is enabled for this path prefix
-#      apikey: true
+#      # API keys are ignored when basic, jwt, sjwt or swt is enabled. Authorization is then required.
+#      apikey: false
 #      # if jwt is true and there are two or more jwk servers for the path prefix, then list all the
 #      # serviceIds for jwk in client.yml for the jwt token
 #      jwkServiceIds: service1,service2

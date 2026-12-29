@@ -74,7 +74,7 @@ public class UnifiedSecurityConfig {
                     "  - /v1/dogs\n" +
                     "  - /v1/cats\n" +
                     "format as a string for config server.\n" +
-                    "[{\"prefix\":\"/salesforce\",\"basic\":true,\"jwt\":true,\"apikey\":true,\"jwkServiceIds\":\"com.networknt.petstore-1.0.0, com.networknt.market-1.0.0\"},{\"prefix\":\"/blackrock\",\"basic\":true,\"jwt\":true,\"jwkServiceIds\":[\"com.networknt.petstore-1.0.0\",\"com.networknt.market-1.0.0\"]}]\n" +
+                    "[{\"prefix\":\"/salesforce\",\"basic\":true,\"jwt\":true,\"jwkServiceIds\":\"com.networknt.petstore-1.0.0, com.networknt.market-1.0.0\"},{\"prefix\":\"/blackrock\",\"basic\":true,\"jwt\":true,\"jwkServiceIds\":[\"com.networknt.petstore-1.0.0\",\"com.networknt.market-1.0.0\"]}]\n" +
                     "format with YAML for readability\n" +
                     "   path prefix security configuration.\n" +
                     "   - prefix: /salesforce\n" +
@@ -85,8 +85,8 @@ public class UnifiedSecurityConfig {
                     "     # indicate if the simple jwt (jwt token without scopes) is used. The UnifiedSecurityHandler will pre-parse the jwt token if this is true to\n" +
                     "     # make decision which verifier will be invoked. If this is false, the UnifiedSecurityHandler will invoke the JwtVerifier to verify the jwt token.\n" +
                     "     sjwt: true\n" +
-                    "     # indicate if the apikey is enabled for this path prefix\n" +
-                    "     apikey: true\n" +
+                    "     # API keys are ignored when basic, jwt, sjwt or swt is enabled. Authorization is then required.\n" +
+                    "     apikey: false\n" +
                     "     # if jwt is true and there are two or more jwk servers for the path prefix, then list all the\n" +
                     "     # serviceIds for jwk in client.yml for the jwt token\n" +
                     "     jwkServiceIds: service1,service2\n" +
@@ -188,6 +188,9 @@ public class UnifiedSecurityConfig {
 
     private static void validateKeyPrefix(UnifiedPathPrefixAuth rule, int index) {
         String prefix = rule.getPrefix();
+        if (rule.isApikey() && requiresAuthorization(rule)) {
+            logger.warn("Ignoring apikey for pathPrefixAuths[{}] because Basic, JWT, simple JWT or SWT requires Authorization", index);
+        }
         if (isApiKeyOnly(rule) && (prefix == null || !prefix.equals(PathPolicy.normalizePath(prefix)))) {
             throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "].prefix must be canonical for an API-key-only rule.");
         }

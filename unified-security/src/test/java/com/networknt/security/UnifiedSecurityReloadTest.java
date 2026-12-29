@@ -127,7 +127,7 @@ class UnifiedSecurityReloadTest {
             });
         }
 
-        assertEquals("ERR10065", verify(alias).getCode());
+        assertEquals("ERR10101", verify(alias).getCode());
         reload(true, false);
         assertNull(verify(alias));
         assertEquals(swt ? "X-Client" : "false", observed);
@@ -141,7 +141,7 @@ class UnifiedSecurityReloadTest {
         assertNotSame(first, swt ? AbstractSwtVerifyHandler.swtVerifier : AbstractJwtVerifyHandler.jwtVerifier);
 
         reload(false, true);
-        assertEquals("ERR10065", verify(alias).getCode());
+        assertEquals("ERR10101", verify(alias).getCode());
         assertNull(observed);
     }
 
