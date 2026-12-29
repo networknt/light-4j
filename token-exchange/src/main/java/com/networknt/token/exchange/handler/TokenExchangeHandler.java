@@ -87,6 +87,10 @@ public class TokenExchangeHandler implements MiddlewareHandler {
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
+        if (exchange.isInIoThread()) {
+            exchange.dispatch(this);
+            return;
+        }
         Snapshot current = currentSnapshot();
         TokenExchangeConfig config = current.config();
 
@@ -163,7 +167,9 @@ public class TokenExchangeHandler implements MiddlewareHandler {
                 return null;
             }
 
-            return new RequestContext(schemaKey, headers, Map.of(), path);
+            Map<String, String> query = new HashMap<>();
+            exchange.getQueryParameters().forEach((name, values) -> query.put(name, values.peekFirst()));
+            return new RequestContext(schemaKey, headers, query, path);
         }
 
         @Override
