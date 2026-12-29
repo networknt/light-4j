@@ -17,6 +17,7 @@
 package com.networknt.whitelist;
 
 import com.networknt.config.Config;
+import com.networknt.config.ConfigException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 
@@ -67,6 +68,32 @@ class WhitelistPathTest {
         for (String path : List.of("//admin/users", "/admin//users", "/admin%2F/users", "/admin/%5Cusers")) {
             assertFalse(handler.isAllowed(peer, path, config), path);
         }
+    }
+
+    @Test
+    void configuredPrefixesAndRequestsUseTheSameSeparators() {
+        for (String prefix : List.of("/files%2Fprivate", "/files%5cprivate", "/files\\private", "/files//private")) {
+            var config = load(true, Map.of(prefix, List.of("192.0.2.2")));
+            assertFalse(handler.isAllowed(peer, prefix, config), prefix);
+            assertFalse(handler.isAllowed(peer, "/files/private/x", config), prefix);
+            assertTrue(handler.isAllowed(peer, "/files/privately", config), prefix);
+        }
+    }
+
+    @Test
+    void rejectsConflictingRulesAfterNormalization() {
+        var paths = Map.of("/files/private", List.of("192.0.2.1"), "/files%2Fprivate", List.of("192.0.2.2"));
+        assertThrows(ConfigException.class, () -> load(true, paths));
+    }
+
+    @Test
+    void removesParametersFromEachSegmentBeforeMatching() {
+        var config = load(true, Map.of("/admin/users", List.of("192.0.2.2")));
+        for (String path : List.of("/admin;x=1/users;y=2", "/admin%3Bx=1/users%3by=2",
+                "/admin%3bx=1%2Fusers/42", "/admin/;x=1/users")) {
+            assertFalse(handler.isAllowed(peer, path, config), path);
+        }
+        assertTrue(handler.isAllowed(peer, "/admin;x=1/users2", config));
     }
 
     @Test
