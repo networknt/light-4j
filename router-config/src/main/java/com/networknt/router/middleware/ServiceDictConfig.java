@@ -13,7 +13,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
@@ -141,8 +140,8 @@ public class ServiceDictConfig {
             } else {
                 throw new ConfigException("serviceDict mapping must be a string or map");
             }
-            // convert the mapping to internal format.
-            mapping = new HashMap<>();
+            // Prefix lookup stops at the first match, so preserve configuration order.
+            mapping = new LinkedHashMap<>();
             for (Map.Entry<String, String> entry : rawMapping.entrySet()) {
                 mapping.put(HandlerUtils.toInternalKey(entry.getKey()), entry.getValue());
             }

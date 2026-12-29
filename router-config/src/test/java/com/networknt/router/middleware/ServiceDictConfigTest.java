@@ -2,9 +2,12 @@ package com.networknt.router.middleware;
 
 import com.networknt.config.Config;
 import com.networknt.config.ConfigException;
+import com.networknt.handler.config.HandlerUtils;
+import org.junit.jupiter.api.util.DefaultLocale;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -54,6 +57,39 @@ public class ServiceDictConfigTest {
             Assertions.assertTrue(ServiceDictConfig.load(name).getMapping().isEmpty());
             cache.putInConfigCache(name, Map.of("mapping", "orders@get=orders-service"));
             Assertions.assertEquals(Map.of("get /orders", "orders-service"), ServiceDictConfig.load(name).getMapping());
+        } finally {
+            cache.clearConfigCache(name);
+        }
+    }
+
+    @Test
+    void firstMatchingPrefixWinsInEitherOrder() {
+        String name = "serviceDictOverlap";
+        Config cache = Config.getInstance();
+        try {
+            Map<String, String> routes = new LinkedHashMap<>();
+            routes.put("/v1/address@get", "address");
+            routes.put("/v1@get", "general");
+            cache.putInConfigCache(name, Map.of("mapping", routes));
+            String request = "get /v1/address/1";
+            Assertions.assertEquals("address", HandlerUtils.findServiceEntry(request, ServiceDictConfig.load(name).getMapping())[1]);
+
+            cache.putInConfigCache(name, Map.of("mapping", "/v1@get=general&/v1/address@get=address"));
+            Assertions.assertEquals("general", HandlerUtils.findServiceEntry(request, ServiceDictConfig.load(name).getMapping())[1]);
+        } finally {
+            cache.clearConfigCache(name);
+        }
+    }
+
+    @Test
+    @DefaultLocale("tr-TR")
+    void normalizesOnlyMethodCaseAndUsesLastValueForDuplicates() {
+        String name = "serviceDictMethodCase";
+        Config cache = Config.getInstance();
+        try {
+            cache.putInConfigCache(name, Map.of("mapping", "/Orders@OPTIONS=options&/Orders@get=first&/Orders@GeT=last&/Orders@GET=final"));
+            Assertions.assertEquals(Map.of("options /Orders", "options", "get /Orders", "final"),
+                    ServiceDictConfig.load(name).getMapping());
         } finally {
             cache.clearConfigCache(name);
         }
