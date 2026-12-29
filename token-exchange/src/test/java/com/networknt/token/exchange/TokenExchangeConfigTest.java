@@ -62,6 +62,31 @@ class TokenExchangeConfigTest {
     }
 
     @Test
+    void normalizesConfiguredPrefixesAndRequestPathsTogether() {
+        for (String prefix : new String[]{"/files%2Fprivate", "/files%5cprivate", "/files\\private",
+                "/files//private", "/files;v=1/private", "/files%3Bv=1%2Fprivate"}) {
+            var config = load(Map.of("pathAuthMappings", Map.of(prefix, "basic")));
+            assertEquals(Map.of("/files/private", AuthType.BASIC), config.getPathAuthMappings(), prefix);
+            assertEquals(AuthType.BASIC, config.resolveAuthTypeFromPath("/files/private/x"));
+            assertEquals(AuthType.BASIC, config.resolveAuthTypeFromPath("/files%3bv=1%2Fprivate;v=2/x"));
+            assertNull(config.resolveAuthTypeFromPath("/files/private-other"));
+        }
+    }
+
+    @Test
+    void rejectsPrefixesThatNormalizeToEmpty() {
+        var paths = Map.of(";v=1", "basic");
+        assertThrows(IllegalArgumentException.class, () -> load(Map.of("pathAuthMappings", paths)));
+    }
+
+    @Test
+    void rejectsDuplicateNormalizedPrefixes() {
+        var paths = Map.of("/files/private", "basic", "/files%2fprivate", "jwt_bearer");
+        var error = assertThrows(IllegalArgumentException.class, () -> load(Map.of("pathAuthMappings", paths)));
+        assertTrue(error.getMessage().contains("/files/private"));
+    }
+
+    @Test
     void matchesWholePathSegments() {
         var paths = new LinkedHashMap<String, String>();
         paths.put("/pay", "basic");
