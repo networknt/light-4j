@@ -269,7 +269,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
                         logger.debug("JwtVerifyHandler.handleRequest ends.");
 
                     return null;
-                } catch (InvalidJwtException e) {
+                } catch (InvalidJwtException _) {
                     // The parser exception may contain the supplied token.
                     Status status = new Status(STATUS_INVALID_AUTH_TOKEN);
                     if (logger.isTraceEnabled())
@@ -376,7 +376,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
                 }
                 auditInfo.put(Constants.SCOPE_CLIENT_ID_STRING, scopeClaims.getStringClaimValue(Constants.CLIENT_ID_STRING));
                 auditInfo.put(Constants.ACCESS_CLAIMS, scopeClaims);
-            } catch (InvalidJwtException e) {
+            } catch (InvalidJwtException _) {
                 return new Status(STATUS_INVALID_SCOPE_TOKEN);
             } catch (MalformedClaimException e) {
                 logger.error("MalformedClaimException", e);

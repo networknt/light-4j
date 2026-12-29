@@ -213,9 +213,14 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         return unsupportedAuthorization();
     }
 
+    private static boolean shouldUseJwt(UnifiedPathPrefixAuth policy, String token) {
+        if (!policy.isJwt() && !policy.isSjwt()) return false;
+        return !policy.isSwt() || StringUtils.isJwtToken(token);
+    }
+
     private Status authenticateBearer(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy,
                                       SecurityConfig security, String token) throws Exception {
-        if ((policy.isJwt() || policy.isSjwt()) && (!policy.isSwt() || StringUtils.isJwtToken(token))) {
+        if (shouldUseJwt(policy, token)) {
             // Scope lookup can forward before handleJwt returns. Preserve claims written afterwards.
             AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
             // Concrete handlers can override isEnabled() and read the inherited config directly.
@@ -225,7 +230,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
             try {
                 simple = policy.isSjwt() && (!policy.isJwt()
                         || !jwtVerifier.isScopeInJwt(token, policy.getPrefix()));
-            } catch (InvalidJwtException e) {
+            } catch (InvalidJwtException _) {
                 return new Status(AbstractJwtVerifyHandler.STATUS_INVALID_AUTH_TOKEN);
             }
             return invoke(simple ? SJWT : JWT, AbstractJwtVerifyHandler.class, handler ->
