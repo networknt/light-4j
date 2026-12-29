@@ -99,6 +99,7 @@ public class RouterHandler implements HttpHandler {
         proxyHandler = ProxyHandler.builder()
                 .setProxyClient(client)
                 .setMaxConnectionRetries(config.getMaxConnectionRetries())
+                .setPathPrefixMaxConnectionRetries(config.getPathPrefixMaxConnectionRetries())
                 .setMaxQueueSize(config.getMaxQueueSize())
                 .setMaxRequestTime(config.getMaxRequestTime())
                 .setPathPrefixMaxRequestTime(config.getPathPrefixMaxRequestTime())

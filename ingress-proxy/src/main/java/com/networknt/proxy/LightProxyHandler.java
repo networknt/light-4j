@@ -117,6 +117,7 @@ public class LightProxyHandler implements HttpHandler {
         proxyHandler = ProxyHandler.builder()
                 .setProxyClient(loadBalancer)
                 .setMaxConnectionRetries(config.getMaxConnectionRetries())
+                .setPathPrefixMaxConnectionRetries(config.getPathPrefixMaxConnectionRetries())
                 .setMaxQueueSize(config.getMaxQueueSize())
                 .setMaxRequestTime(config.getMaxRequestTime())
                 .setStreamResponseContentTypes(config.getStreamResponseContentTypes())

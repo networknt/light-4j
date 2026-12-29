@@ -37,7 +37,9 @@ import com.networknt.handler.thread.LightThreadExecutor;
 import com.networknt.httpstring.AttachmentConstants;
 import com.networknt.httpstring.HttpStringConstants;
 import com.networknt.metrics.AbstractMetricsHandler;
+import com.networknt.config.PathPrefixConfig;
 import com.networknt.utility.CollectionUtils;
+import com.networknt.utility.PathPolicy;
 import com.networknt.utility.StringUtils;
 import io.undertow.UndertowLogger;
 import io.undertow.UndertowMessages;
@@ -127,6 +129,7 @@ public class ProxyHandler implements HttpHandler {
 
     private volatile boolean rewriteHostHeader;
     private volatile boolean reuseXForwarded;
+    private final Map<String, Integer> pathPrefixMaxConnectionRetries;
     private volatile int maxConnectionRetries;
     private volatile int maxQueueSize;
     private volatile List<UrlRewriteRule> urlRewriteRules;
@@ -151,6 +154,7 @@ public class ProxyHandler implements HttpHandler {
         this.next = builder.next;
         this.rewriteHostHeader = builder.rewriteHostHeader;
         this.reuseXForwarded = builder.reuseXForwarded;
+        this.pathPrefixMaxConnectionRetries = builder.pathPrefixMaxConnectionRetries;
         this.maxConnectionRetries = builder.maxConnectionRetries;
         this.maxQueueSize = builder.maxQueueSize;
         this.urlRewriteRules = builder.urlRewriteRules;
@@ -189,10 +193,7 @@ public class ProxyHandler implements HttpHandler {
         int effectiveMaxRequestTime = resolveMaxRequestTime(reqPath, streamingRequest);
         long timeout = effectiveMaxRequestTime > 0 ? System.currentTimeMillis() + effectiveMaxRequestTime : 0;
 
-        int maxRetries = maxConnectionRetries;
-
-        if (target instanceof ProxyClient.MaxRetriesProxyTarget)
-            maxRetries = Math.max(maxRetries, ((ProxyClient.MaxRetriesProxyTarget) target).getMaxRetries());
+        int maxRetries = resolveMaxConnectionRetries(reqPath, target);
 
         final ProxyClientHandler clientHandler = new ProxyClientHandler(exchange, target, timeout, maxRetries, idempotentRequestPredicate, streamingRequest);
 
@@ -262,6 +263,22 @@ public class ProxyHandler implements HttpHandler {
 
     public ProxyClient getProxyClient() {
         return proxyClient;
+    }
+
+    private int resolveMaxConnectionRetries(String path, ProxyClient.ProxyTarget target) {
+        int longest = 0;
+        int retries = maxConnectionRetries;
+        for (Map.Entry<String, Integer> entry : pathPrefixMaxConnectionRetries.entrySet()) {
+            String prefix = entry.getKey();
+            if (prefix.length() > longest && PathPolicy.matchesPathPrefix(path, prefix)) {
+                longest = prefix.length();
+                retries = entry.getValue();
+            }
+        }
+        if (longest == 0 && target instanceof ProxyClient.MaxRetriesProxyTarget retryTarget) {
+            return Math.max(retries, retryTarget.getMaxRetries());
+        }
+        return retries;
     }
 
     private int resolveMaxRequestTime(String reqPath, boolean streamingRequest) {
@@ -1413,6 +1430,7 @@ public class ProxyHandler implements HttpHandler {
         private HttpHandler next = ResponseCodeHandler.HANDLE_404;
         private boolean rewriteHostHeader;
         private boolean reuseXForwarded;
+        private Map<String, Integer> pathPrefixMaxConnectionRetries = Map.of();
         private int maxConnectionRetries = DEFAULT_MAX_RETRY_ATTEMPTS;
         private int maxQueueSize = DEFAULT_MAX_QUEUE_SIZE;
         private Predicate idempotentRequestPredicate = IdempotentPredicate.INSTANCE;
@@ -1529,6 +1547,11 @@ public class ProxyHandler implements HttpHandler {
 
         public Builder setStreamResponseHeaderOverwrite(List<String> streamResponseHeaderOverwrite) {
             this.streamResponseHeaderOverwrite = streamResponseHeaderOverwrite;
+            return this;
+        }
+
+        public Builder setPathPrefixMaxConnectionRetries(Map<String, Integer> limits) {
+            this.pathPrefixMaxConnectionRetries = PathPrefixConfig.nonNegativeLimits("pathPrefixMaxConnectionRetries", limits);
             return this;
         }
 

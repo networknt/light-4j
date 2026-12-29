@@ -48,6 +48,9 @@ rewriteHostHeader: ${router.rewriteHostHeader:true}
 reuseXForwarded: ${router.reuseXForwarded:false}
 # Max Connection Retries
 maxConnectionRetries: ${router.maxConnectionRetries:3}
+# Longest matching path segment prefix overrides global and target retries. Zero disables retries.
+# Example in values.yml: router.pathPrefixMaxConnectionRetries: {"/pay": 0, "/pay/status": 2}
+pathPrefixMaxConnectionRetries: ${router.pathPrefixMaxConnectionRetries:}
 # Pre-resolve FQDN to IP for downstream connections. Default to false in most case, and it should be
 # only used when the downstream FQDN is a load balancer for multiple real API servers.
 preResolveFQDN2IP: ${router.preResolveFQDN2IP:false}
