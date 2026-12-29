@@ -23,7 +23,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.junit.jupiter.params.provider.MethodSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -52,6 +54,33 @@ class WhitelistPathTest {
     private WhitelistConfig load(boolean defaultAllow, Object paths) {
         Config.getInstance().putInConfigCache(CONFIG, Map.of("enabled", true, "defaultAllow", defaultAllow, "paths", paths));
         return WhitelistConfig.load(CONFIG);
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "0.0.0.0/0,          192.0.2.1,       2001:db8::1",
+            "0.0.0.0/0,          255.255.255.255, ::1",
+            "128.0.0.0/1,        128.0.0.0,       127.255.255.255",
+            "192.0.2.0/31,       192.0.2.1,       192.0.2.2",
+            "192.0.2.1/32,       192.0.2.1,       192.0.2.0",
+            "0:0:0:0:0:0:0:0/0,  2001:db8::1,     192.0.2.1",
+            "2001:db8:0:0:0:0:0:1/128, 2001:db8::1, 2001:db8::2"
+    })
+    void cidrMatchesOnlyAddressesInTheNetwork(String rule, String inside, String outside) {
+        for (boolean allow : List.of(true, false)) {
+            var config = load(allow, Map.of("/admin", List.of(rule)));
+            assertEquals(allow, handler.isAllowed(InetAddress.ofLiteral(inside), "/admin", config));
+            assertEquals(!allow, handler.isAllowed(InetAddress.ofLiteral(outside), "/admin", config));
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0.0.0.0/33", "0.0.0.0/-1", "0:0:0:0:0:0:0:0/129", "0:0:0:0:0:0:0:0/-1"})
+    void invalidCidrLengthNamesPathAndRule(String rule) {
+        var paths = Map.of("/admin", List.of(rule));
+        var error = assertThrows(ConfigException.class, () -> load(true, paths));
+        assertTrue(error.getMessage().contains("/admin"));
+        assertTrue(error.getMessage().contains(rule));
     }
 
     static List<Arguments> invalidAddressLists() {
