@@ -94,4 +94,22 @@ public class ServiceDictConfigTest {
             cache.clearConfigCache(name);
         }
     }
+
+    @Test
+    void lastInterleavedMethodVariantWinsWithoutMovingThePrefix() {
+        String name = "serviceDictInterleaved";
+        Config cache = Config.getInstance();
+        try {
+            String routes = "/Orders@get=first&/Orders@GET=second&/Orders@get=last";
+            cache.putInConfigCache(name, Map.of("mapping", routes));
+            Map<String, String> mapping = ServiceDictConfig.load(name).getMapping();
+            Assertions.assertEquals("last", HandlerUtils.findServiceEntry("get /Orders", mapping)[1]);
+
+            cache.putInConfigCache(name, Map.of("mapping", "/Orders@get=first&/Orders/new@get=new&/Orders@GET=last"));
+            mapping = ServiceDictConfig.load(name).getMapping();
+            Assertions.assertEquals("last", HandlerUtils.findServiceEntry("get /Orders/new", mapping)[1]);
+        } finally {
+            cache.clearConfigCache(name);
+        }
+    }
 }
