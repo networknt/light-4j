@@ -120,8 +120,8 @@ public class ServiceDictConfig {
         if (value == null) return;
 
         Routes routes;
-        if (value instanceof String) {
-            String s = ((String) value).trim();
+        if (value instanceof String mappingString) {
+            String s = mappingString.trim();
             if (logger.isTraceEnabled()) logger.trace("s = " + s);
             if (s.startsWith("{")) {
                 try {
