@@ -96,8 +96,10 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         }
         PolicySelection selection = selectPolicy(config, path);
         if (selection.ambiguous()) {
-            logger.warn("Rejected request due to conflicting authentication rules (raw match prefix={}, normalized match prefix={})",
-                    logPrefix(selection.raw()), logPrefix(selection.normalized()));
+            if (logger.isWarnEnabled()) {
+                logger.warn("Rejected request due to conflicting authentication rules (raw match prefix={}, normalized match prefix={})",
+                        logPrefix(selection.raw()), logPrefix(selection.normalized()));
+            }
             return LightHttpHandler.resolveStatus(RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
         }
         UnifiedPathPrefixAuth policy = selection.policy();
