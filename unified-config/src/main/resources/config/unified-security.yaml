@@ -37,4 +37,7 @@ anonymousPrefixes: ${unified-security.anonymousPrefixes:}
 #      # if swt is true and there are two or more introspection servers for the path prefix, then list all the
 #      # serviceIds for swt in client.yml for the swt token
 #      swtServiceIds: service1,service2
+#      # With multipleAuthServers enabled, only this service receives SWT client credentials from headers.
+#      # Omit this field to use configured credentials for all services in a multi-service list.
+#      swtHeaderServiceId: service2
 pathPrefixAuths: ${unified-security.pathPrefixAuths:}
