@@ -47,6 +47,9 @@ public class UnifiedPathPrefixAuth {
     @ArrayField(configFieldName = "swtServiceIds", items = String.class)
     List<String> swtServiceIds;
 
+    @StringField(configFieldName = "swtHeaderServiceId")
+    String swtHeaderServiceId;
+
     public String getPrefix() {
         return prefix;
     }
@@ -120,6 +123,14 @@ public class UnifiedPathPrefixAuth {
                 .filter(id -> id != null && !id.isBlank())
                 .map(String::strip)
                 .toList();
+    }
+
+    public String getSwtHeaderServiceId() {
+        return swtHeaderServiceId;
+    }
+
+    public void setSwtHeaderServiceId(String swtHeaderServiceId) {
+        this.swtHeaderServiceId = swtHeaderServiceId;
     }
 
     public List<String> getSjwkServiceIds() {

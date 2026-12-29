@@ -39,6 +39,7 @@ public class UnifiedSecurityConfig {
     public static final String JWK_SERVICE_IDS = "jwkServiceIds";
     public static final String SJWK_SERVICE_IDS = "sjwkServiceIds";
     public static final String SWT_SERVICE_IDS = "swtServiceIds";
+    public static final String SWT_HEADER_SERVICE_ID = "swtHeaderServiceId";
 
     @BooleanField(
             configFieldName = ENABLED,
@@ -94,7 +95,10 @@ public class UnifiedSecurityConfig {
                     "     sjwkServiceIds: service1,service2\n" +
                     "     # if swt is true and there are two or more introspection servers for the path prefix, then list all the\n" +
                     "     # serviceIds for swt in client.yml for the swt token\n" +
-                    "     swtServiceIds: service1,service2"
+                    "     swtServiceIds: service1,service2\n" +
+                    "     # With multipleAuthServers enabled, only this service receives SWT client credentials from headers.\n" +
+                    "     # Omit this field to use configured credentials for all services in a multi-service list.\n" +
+                    "     swtHeaderServiceId: service2"
     )
     List<UnifiedPathPrefixAuth> pathPrefixAuths;
 
@@ -302,6 +306,16 @@ public class UnifiedSecurityConfig {
         }
     }
 
+    private static void setSwtHeaderServiceId(UnifiedPathPrefixAuth rule, Object value, int index) {
+        if (value == null) return;
+        List<String> ids = rule.getSwtServiceIds();
+        if (!(value instanceof String id) || id.isBlank() || ids == null || !ids.contains(id.strip())) {
+            throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "]." + SWT_HEADER_SERVICE_ID
+                    + " must name a service in " + SWT_SERVICE_IDS + ".");
+        }
+        rule.setSwtHeaderServiceId(id.strip());
+    }
+
     private static List<String> parseServiceIds(Object setting, String name) {
         if (setting instanceof String text) {
             String ids = text.trim();
@@ -355,6 +369,7 @@ public class UnifiedSecurityConfig {
             if (value.get(SWT_SERVICE_IDS) != null) {
                 unifiedPathPrefixAuth.setSwtServiceIds(parseServiceIds(value.get(SWT_SERVICE_IDS), SWT_SERVICE_IDS));
             }
+            setSwtHeaderServiceId(unifiedPathPrefixAuth, value.get(SWT_HEADER_SERVICE_ID), index);
             validateKeyPrefix(unifiedPathPrefixAuth, index);
             pathPrefixAuths.add(unifiedPathPrefixAuth);
         }

@@ -36,8 +36,8 @@ public class SwtVerifier extends TokenVerifier {
     }
 
     /**
-     * This method is to keep backward compatible for those call without VerificationKeyResolver. The single
-     * auth server is used in this case.
+     * Header credentials apply only to a single destination. With several services and
+     * no explicit recipient, each server uses its configured credentials.
      *
      * @param swt          SWT Simple Web Token
      * @param requestPath  request path
@@ -47,8 +47,20 @@ public class SwtVerifier extends TokenVerifier {
      * @return {@link Result} of {@link TokenInfo}.
      */
     public Result<TokenInfo> verifySwt(String swt, String requestPath, List<String> swtServiceIds, String clientId, String clientSecret) {
+        return verifySwt(swt, requestPath, swtServiceIds, clientId, clientSecret, null);
+    }
+
+    /**
+     * Only the service named by the matched policy may receive header credentials during fallback.
+     */
+    public Result<TokenInfo> verifySwt(String swt, String requestPath, List<String> swtServiceIds,
+                                       String clientId, String clientSecret, String headerServiceId) {
         ClientConfig client = ClientConfig.get();
-        if (!client.getOAuth().isMultipleAuthServers()) {
+        boolean multiple = client.getOAuth().isMultipleAuthServers();
+        if (headerServiceId != null && (!multiple || swtServiceIds == null || !swtServiceIds.contains(headerServiceId))) {
+            throw new ConfigException("swtHeaderServiceId requires multipleAuthServers and a matching swtServiceIds entry");
+        }
+        if (!multiple) {
             return inspectToken(swt, new AuthServerConfig(), clientId, clientSecret);
         }
         if (swtServiceIds == null || swtServiceIds.isEmpty()) {
@@ -58,22 +70,31 @@ public class SwtVerifier extends TokenVerifier {
             swtServiceIds = List.of(serviceForPath(client, requestPath));
         }
 
-        // Resolve the entire list before sending the token to any server.
-        List<AuthServerConfig> servers = new ArrayList<>(swtServiceIds.size());
+        var services = resolveServices(client, swtServiceIds, headerServiceId).iterator();
+        Result<TokenInfo> result;
+        do {
+            var target = services.next();
+            result = target.useHeaders()
+                    ? inspectToken(swt, target.server(), clientId, clientSecret)
+                    : inspectToken(swt, target.server(), null, null);
+        } while (result.isFailure() && services.hasNext());
+        return result;
+    }
+
+    private record IntrospectionTarget(AuthServerConfig server, boolean useHeaders) {}
+
+    // Resolve the entire list before sending the token to any server.
+    private List<IntrospectionTarget> resolveServices(ClientConfig client, List<String> swtServiceIds, String headerServiceId) {
+        List<IntrospectionTarget> servers = new ArrayList<>(swtServiceIds.size());
         for (String serviceId : swtServiceIds) {
             AuthServerConfig server = getJwkConfig(client, serviceId);
             if (server == null) {
                 throw new ConfigException("Unknown SWT service ID '" + serviceId + "' in client.yml serviceIdAuthServers");
             }
-            servers.add(server);
+            boolean useHeaders = headerServiceId == null ? swtServiceIds.size() == 1 : headerServiceId.equals(serviceId);
+            servers.add(new IntrospectionTarget(server, useHeaders));
         }
-
-        var services = servers.iterator();
-        Result<TokenInfo> result;
-        do {
-            result = inspectToken(swt, services.next(), clientId, clientSecret);
-        } while (result.isFailure() && services.hasNext());
-        return result;
+        return servers;
     }
 
     private static String safeOAuthError(String error) {
