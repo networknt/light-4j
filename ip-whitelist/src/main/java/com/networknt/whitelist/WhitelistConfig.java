@@ -321,9 +321,9 @@ public class WhitelistConfig {
             } else if (maskLen != 0) {
                 mask[i] = (byte) (Bits.intBitMask(8 - maskLen, 7) & 0xFF);
                 maskLen = 0;
-            } else {
-                break;
             }
+            // Keep masking the remaining host bytes even after the prefix ends.
+            pattern[i] &= mask[i];
         }
         IpAcl ipAcl = prefixAcl.get(pathPrefix);
         if(ipAcl == null) {
@@ -350,7 +350,7 @@ public class WhitelistConfig {
             ipAcl = new IpAcl();
             prefixAcl.put(pathPrefix, ipAcl);
         }
-        ipAcl.getIpv4acl().add(new WhitelistHandler.PrefixIpV4PeerMatch(deny, peer, mask, prefix));
+        ipAcl.getIpv4acl().add(new WhitelistHandler.PrefixIpV4PeerMatch(deny, peer, mask, prefix & mask));
     }
 
     private void addIpV6WildcardMatch(final String pathPrefix, final String peer, final boolean deny) {
