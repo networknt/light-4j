@@ -43,7 +43,7 @@ class WhitelistPathTest {
     }
 
     private WhitelistConfig load(boolean defaultAllow, Object paths) {
-        Config.getInstance().putInConfigCache(CONFIG, Map.of("defaultAllow", defaultAllow, "paths", paths));
+        Config.getInstance().putInConfigCache(CONFIG, Map.of("enabled", true, "defaultAllow", defaultAllow, "paths", paths));
         return WhitelistConfig.load(CONFIG);
     }
 
@@ -73,6 +73,65 @@ class WhitelistPathTest {
         var error = assertThrows(ConfigException.class, () -> load(defaultAllow, paths));
         assertTrue(error.getMessage().contains("/admin"));
         assertTrue(error.getMessage().contains("non-empty list"));
+    }
+
+    @Test
+    void disabledHandlerToleratesEmptyAndNullLists() {
+        var paths = new LinkedHashMap<String, Object>();
+        paths.put("/admin", List.of());
+        paths.put("/users", null);
+        Config.getInstance().putInConfigCache(CONFIG, Map.of("enabled", false, "paths", paths));
+        assertFalse(new WhitelistHandler(CONFIG).isEnabled());
+    }
+
+    @Test
+    void invalidReloadKeepsTheEntirePreviousPolicyUntilCorrected() {
+        Config cache = Config.getInstance();
+        String name = WhitelistConfig.CONFIG_NAME;
+        var original = cache.getJsonMapConfig(name);
+        try {
+            cache.putInConfigCache(name, Map.of("enabled", true, "defaultAllow", false,
+                    "paths", Map.of("/admin", List.of("192.0.2.1"))));
+            var previous = WhitelistConfig.load();
+            cache.putInConfigCache(name, Map.of("enabled", true, "defaultAllow", true,
+                    "paths", Map.of("/admin", List.of())));
+            assertSame(previous, WhitelistConfig.load());
+            assertFalse(handler.isAllowed(peer, "/admin", WhitelistConfig.load()));
+            assertFalse(handler.isAllowed(peer, "/other", WhitelistConfig.load()));
+
+            cache.putInConfigCache(name, Map.of("enabled", true, "defaultAllow", true,
+                    "paths", Map.of("/admin", List.of("192.0.2.1"))));
+            assertTrue(handler.isAllowed(peer, "/admin", WhitelistConfig.load()));
+        } finally {
+            cache.putInConfigCache(name, original);
+            WhitelistConfig.load();
+        }
+    }
+
+    @Test
+    void invalidActivationCannotFallBackToDisabledPolicy() {
+        Config cache = Config.getInstance();
+        String name = WhitelistConfig.CONFIG_NAME;
+        var original = cache.getJsonMapConfig(name);
+        try {
+            var paths = Map.of("/admin", List.of());
+            cache.putInConfigCache(name, Map.of("enabled", false, "paths", paths));
+            assertFalse(WhitelistConfig.load().isEnabled());
+            cache.putInConfigCache(name, Map.of("enabled", true, "paths", paths));
+            assertThrows(ConfigException.class, () -> WhitelistConfig.load());
+        } finally {
+            cache.putInConfigCache(name, original);
+            WhitelistConfig.load();
+        }
+    }
+
+    @Test
+    void malformedListsNameThePath() {
+        for (Object value : List.of("192.0.2.1", List.of(123), List.of(" "), List.of("bad"),
+                java.util.Collections.singletonList(null))) {
+            var error = assertThrows(ConfigException.class, () -> load(true, Map.of("/admin", value)));
+            assertTrue(error.getMessage().contains("/admin"));
+        }
     }
 
     @Test
