@@ -81,12 +81,20 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         UnifiedSecurityConfig config = UnifiedSecurityConfig.load();
         String path = exchange.getRequestPath();
         // These headers belong to verified claims, even when the selected policy needs no token.
-        var claims = SecurityConfig.load().getPassThroughClaims();
+        SecurityConfig security = SecurityConfig.load();
+        var claims = security.getPassThroughClaims();
         if (claims != null) {
             for (String header : claims.values()) {
                 exchange.getRequestHeaders().remove(header);
             }
         }
+        Status status = verifyPolicy(exchange, config, path);
+        // SWT verification needs the credentials until authentication completes.
+        AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
+        return status;
+    }
+
+    private Status verifyPolicy(HttpServerExchange exchange, UnifiedSecurityConfig config, String path) throws Exception {
         if (RequestPathValidator.hasDotSegment(exchange)) {
             logger.error("Rejected a request path with a dot segment");
             return LightHttpHandler.resolveStatus(RequestPathValidator.AMBIGUOUS_REQUEST_PATH);

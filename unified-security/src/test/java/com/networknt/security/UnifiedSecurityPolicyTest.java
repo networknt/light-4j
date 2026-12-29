@@ -416,8 +416,17 @@ class UnifiedSecurityPolicyTest {
             cache.putInConfigCache(SecurityConfig.CONFIG_NAME, settings);
             var handler = (AbstractSwtVerifyHandler) handlers.get("swt");
             var calls = new AtomicInteger();
-            handler.setNext(exchange -> calls.incrementAndGet());
-            handler.handleRequest(request(path, SWT));
+            handler.setNext(exchange -> {
+                assertNull(exchange.getRequestHeaders().getFirst("swt-client"));
+                assertNull(exchange.getRequestHeaders().getFirst("swt-secret"));
+                calls.incrementAndGet();
+            });
+            var exchange = request(path, SWT);
+            if (skip) {
+                exchange.getRequestHeaders().put(new HttpString("swt-client"), "client");
+                exchange.getRequestHeaders().put(new HttpString("swt-secret"), "secret");
+            }
+            handler.handleRequest(exchange);
             assertEquals(1, calls.get());
             assertEquals(skip ? null : "swt", verifiedBy);
         } finally {
@@ -496,6 +505,8 @@ class UnifiedSecurityPolicyTest {
                 @Override
                 public Result<TokenInfo> verifySwt(String token, String requestPath, List<String> ids,
                                                    String clientId, String clientSecret) {
+                    assertEquals("client", clientId);
+                    assertEquals("secret", clientSecret);
                     TokenInfo info = new TokenInfo();
                     info.setIss("verified");
                     info.setClientId("swt-client");
@@ -518,8 +529,14 @@ class UnifiedSecurityPolicyTest {
             headers.put(new HttpString("x-identity"), "forged");
             headers.put(new HttpString("X-Unmapped"), "forged");
             headers.put(new HttpString("X-Other"), "keep");
+            headers.put(new HttpString("X-Client-Id"), "client");
+            headers.put(new HttpString("X-Client-Secret"), "secret");
             AtomicInteger calls = new AtomicInteger();
-            unified.setNext(next -> calls.incrementAndGet());
+            unified.setNext(next -> {
+                assertNull(next.getRequestHeaders().getFirst("X-Client-Id"));
+                assertNull(next.getRequestHeaders().getFirst("X-Client-Secret"));
+                calls.incrementAndGet();
+            });
             unified.handleRequest(exchange);
             assertEquals(1, calls.get());
             assertNull(headers.getFirst("X-Unmapped"));
