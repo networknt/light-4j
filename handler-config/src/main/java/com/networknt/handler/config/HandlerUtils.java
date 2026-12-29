@@ -3,6 +3,7 @@ package com.networknt.handler.config;
 import com.networknt.utility.StringUtils;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -82,7 +83,7 @@ public class HandlerUtils {
         String[] tokens = StringUtils.trimToEmpty(key).split(DELIMITER);
 
         if (tokens.length ==2) {
-            return toInternalKey(tokens[1], tokens[0]);
+            return toInternalKey(tokens[1].toLowerCase(Locale.ROOT), tokens[0]);
         }
 
         logger.warn("Invalid key {}", key);

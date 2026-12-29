@@ -125,7 +125,7 @@ public class PathPrefixServiceConfig {
                     try {
                         mapping = Config.getInstance().getMapper().readValue(s, Map.class);
                     } catch (IOException e) {
-                        logger.error("IOException:", e);
+                        throw new ConfigException("Invalid JSON in " + CONFIG_NAME + " mapping: " + e.getMessage());
                     }
                 } else {
                     // key/value pair separated by &.
@@ -139,7 +139,7 @@ public class PathPrefixServiceConfig {
             } else if (mappedConfig.get(MAPPING) instanceof Map) {
                 mapping = (Map<String, String>) mappedConfig.get(MAPPING);
             } else {
-                logger.error("Mapping is the wrong type. Only JSON string and YAML map are supported.");
+                throw new ConfigException(CONFIG_NAME + " mapping must be a string or map");
             }
         }
     }

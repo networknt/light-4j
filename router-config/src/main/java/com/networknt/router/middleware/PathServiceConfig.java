@@ -123,7 +123,7 @@ public class PathServiceConfig {
                     try {
                         mapping = Config.getInstance().getMapper().readValue(s, Map.class);
                     } catch (IOException e) {
-                        logger.error("IOException:", e);
+                        throw new ConfigException("Invalid JSON in " + CONFIG_NAME + " mapping: " + e.getMessage());
                     }
                 } else {
                     Map<String, String> map = new LinkedHashMap<>();
@@ -136,7 +136,7 @@ public class PathServiceConfig {
             } else if (mappedConfig.get(MAPPING) instanceof Map) {
                 mapping = (Map<String, String>) mappedConfig.get(MAPPING);
             } else {
-                logger.error("mapping is the wrong type. Only JSON string and YAML map are supported.");
+                throw new ConfigException(CONFIG_NAME + " mapping must be a string or map");
             }
         }
     }
