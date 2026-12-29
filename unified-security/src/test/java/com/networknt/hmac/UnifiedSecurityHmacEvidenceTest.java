@@ -177,7 +177,8 @@ class UnifiedSecurityHmacEvidenceTest {
             Status apiKeyMissing = admitThenVerify(body, Map.of(
                     "prefix", "/webhook", "hmacProfile", "github", "apikey", true));
             Assertions.assertNotNull(apiKeyMissing);
-            Assertions.assertEquals(400, apiKeyMissing.getStatusCode());
+            Assertions.assertEquals(500, apiKeyMissing.getStatusCode());
+            Assertions.assertEquals("ERR10101", apiKeyMissing.getCode());
         } finally {
             if (previousApiKey != null) Handler.getHandlers().put("apikey", previousApiKey);
         }
