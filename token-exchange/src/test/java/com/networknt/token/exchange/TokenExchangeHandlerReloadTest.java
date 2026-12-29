@@ -1,0 +1,158 @@
+package com.networknt.token.exchange;
+
+import com.networknt.config.Config;
+import com.networknt.token.exchange.handler.TokenExchangeHandler;
+import com.sun.net.httpserver.HttpServer;
+import io.undertow.Undertow;
+import io.undertow.util.HttpString;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.Base64;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+class TokenExchangeHandlerReloadTest {
+    private static final String NAME = TokenExchangeConfig.CONFIG_NAME;
+    private static final HttpString RESULT = new HttpString("X-Exchange-Result");
+    private final Config cache = Config.getInstance();
+    private Map<String, Object> original;
+    private Undertow server;
+    private URI base;
+    private final AtomicInteger forwarded = new AtomicInteger();
+
+    @BeforeEach
+    void start() {
+        original = cache.getJsonMapConfig(NAME);
+        reload(Map.of("/first", "BASIC"), Map.of("first", "one"), Map.of("one", schema("initial")));
+        var handler = new TokenExchangeHandler();
+        handler.setNext(exchange -> {
+            forwarded.incrementAndGet();
+            String result = exchange.getRequestHeaders().getFirst(RESULT);
+            exchange.getResponseSender().send(result == null ? "unchanged" : result);
+        });
+        server = Undertow.builder().addHttpListener(0, "127.0.0.1").setHandler(handler).build();
+        server.start();
+        int port = ((InetSocketAddress) server.getListenerInfo().getFirst().getAddress()).getPort();
+        base = URI.create("http://127.0.0.1:" + port);
+    }
+
+    @AfterEach
+    void stop() {
+        try {
+            if (server != null) {
+                server.stop();
+            }
+        } finally {
+            cache.putInConfigCache(NAME, original);
+            TokenExchangeConfig.load();
+        }
+    }
+
+    @Test
+    void usesNewPathClientAndSchemaWithoutRestart() throws Exception {
+        assertEquals("initial", exchange("first"));
+        reload(Map.of("/first", "BASIC", "/second", "BASIC"), Map.of("first", "one", "second", "two"),
+                Map.of("one", schema("initial"), "two", schema("added")));
+        assertEquals("added", exchange("second"));
+    }
+
+    @Test
+    void usesUpdatedSchemaUnderTheSameKey() throws Exception {
+        assertEquals("initial", exchange("first"));
+        reload(Map.of("/first", "BASIC"), Map.of("first", "one"), Map.of("one", schema("updated")));
+        assertEquals("updated", exchange("first"));
+    }
+
+    @Test
+    void providerFailureAfterReloadStopsTheChain() throws Exception {
+        assertEquals("initial", exchange("first"));
+        var calls = new AtomicInteger();
+        var provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        provider.createContext("/token", exchange -> {
+            calls.incrementAndGet();
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
+        provider.start();
+        try (var client = HttpClient.newHttpClient()) {
+            String url = "http://127.0.0.1:" + provider.getAddress().getPort() + "/token";
+            var schema = Map.of("request", Map.of("url", url, "cacheHttpClient", true, "type", "application/json", "body", Map.of("key", "test")),
+                    "update", Map.of("headers", Map.of("Authorization", "Bearer !ref(accessToken)")));
+            reload(Map.of("/first", "BASIC"), Map.of("first", "one"), Map.of("one", schema));
+            TokenExchangeConfig.load().getTokenSchemas().get("one").getTokenRequest().setHttpClient(client);
+
+            var response = send("first");
+            assertEquals(1, calls.get());
+            assertEquals(401, response.statusCode());
+            assertEquals(1, forwarded.get(), "Only the request before reload should reach the next handler");
+        } finally {
+            provider.stop(0);
+        }
+    }
+
+    @Test
+    void invalidReloadKeepsActiveConfigurationUntilCorrected() throws Exception {
+        assertEquals("initial", exchange("first"));
+        cache.putInConfigCache(NAME, Map.of("enabled", true, "defaultAuthType", "BASICS"));
+        assertEquals("initial", exchange("first"));
+        assertEquals("initial", exchange("first"));
+        reload(Map.of("/first", "BASIC"), Map.of("first", "one"), Map.of("one", schema("corrected")));
+        assertEquals("corrected", exchange("first"));
+    }
+
+    @Test
+    void malformedTokenSchemaKeepsActiveConfigurationUntilCorrected() throws Exception {
+        assertEquals("initial", exchange("first"));
+        var invalid = Map.of("request", Map.of("enableHttp2", "notabool"));
+        reload(Map.of("/first", "BASIC"), Map.of("first", "one"), Map.of("one", invalid));
+        assertEquals("initial", exchange("first"));
+        reload(Map.of("/first", "BASIC"), Map.of("first", "one"), Map.of("one", schema("corrected")));
+        assertEquals("corrected", exchange("first"));
+    }
+
+    @Test
+    void invalidActivationCannotFallBackToDisabledConfiguration() {
+        cache.putInConfigCache(NAME, Map.of("enabled", false));
+        TokenExchangeConfig.load();
+        cache.putInConfigCache(NAME, Map.of("enabled", true, "defaultAuthType", "BASICS"));
+        assertThrows(IllegalArgumentException.class, () -> TokenExchangeConfig.load());
+    }
+
+    private void reload(Map<String, String> paths, Map<String, String> clients, Map<String, Object> schemas) {
+        cache.putInConfigCache(NAME, Map.of("enabled", true, "pathAuthMappings", paths,
+                "clientMappings", clients, "tokenSchemas", schemas));
+    }
+
+    private static Map<String, Object> schema(String result) {
+        // Exercise the cached-token path without calling an external token provider.
+        return Map.of("sharedVariables", Map.of("expiration", Long.MAX_VALUE),
+                "update", Map.of("headers", Map.of(RESULT.toString(), result)));
+    }
+
+    private String exchange(String clientId) throws Exception {
+        var response = send(clientId);
+        assertEquals(200, response.statusCode());
+        return response.body();
+    }
+
+    private HttpResponse<String> send(String clientId) throws Exception {
+        String credentials = Base64.getEncoder().encodeToString((clientId + ":test").getBytes(StandardCharsets.UTF_8));
+        var request = HttpRequest.newBuilder(base.resolve("/" + clientId))
+                .header("Authorization", "Basic " + credentials).timeout(Duration.ofSeconds(10)).build();
+        try (var client = HttpClient.newHttpClient()) {
+            return client.send(request, HttpResponse.BodyHandlers.ofString());
+        }
+    }
+}
