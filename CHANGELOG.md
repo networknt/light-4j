@@ -8,7 +8,7 @@
 
 ### Fixed
 
-- Preserve URLs, host:port pairs and placeholder defaults in nested Config Server JSON maps and lists (#2967). Scalars remain strings. Use `- key: value` for list mappings. A standalone `- key:value` is a string, while a compact item followed by indented fields remains one map. Bare list markers work at any indentation. Keys without values such as `proxyHost:` retain an empty string, and malformed lines without a separator produce a warning.
+- Preserve URLs, host:port pairs and placeholder defaults in nested Config Server JSON maps and lists (#2967). Scalars remain strings. Use `- key: value` for list mappings. A standalone `- key:value` is a string, while a compact item followed by indented fields remains one map. Lists may start at the same indentation as their key. Bare list markers work at any indentation. Unsupported indented text after scalar values produces a warning without logging its contents. Keys without values such as `proxyHost:` retain an empty string, and malformed lines without a separator produce a warning.
 
 - **Before upgrading custom error responses**, check any `Status` subclass returned by a `StatusWrapper` or handler. `LightHttpHandler` now passes raw descriptions to `toStringConditionally()`. Overrides that build JSON must serialize all string values with a JSON encoder. Directly inserting raw text can produce invalid JSON or let request data add fields. Remove any manual escaping before passing descriptions to the built-in `Status` serializer to avoid double escaping.
 

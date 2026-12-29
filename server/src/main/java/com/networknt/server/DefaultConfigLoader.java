@@ -477,6 +477,11 @@ public class DefaultConfigLoader implements IConfigLoader{
         return allowCompact ? firstColon : -1;
     }
 
+    private boolean isListItemAtLevel(String line, int level) {
+        return getLeadingSpaces(line) == level && line.charAt(level) == '-'
+                && (line.length() == level + 1 || Character.isWhitespace(line.charAt(level + 1)));
+    }
+
     private Object processNestedString(String str) {
         String[] lines = str.lines().filter(line -> !line.isBlank()).toArray(String[]::new);
         if (lines.length == 0) {
@@ -488,13 +493,19 @@ public class DefaultConfigLoader implements IConfigLoader{
         Map<String, Object> entries = new LinkedHashMap<>();
         for (int i = 0; i < lines.length; ) {
             String line = lines[i++];
+            String entry = line.stripLeading();
+            int separator = isList ? -1 : mappingSeparator(entry, true);
+            // YAML allows a sequence to start at the same indentation as its parent key.
+            boolean sameIndentList = separator >= 0 && entry.substring(separator + 1).isBlank()
+                    && i < lines.length && isListItemAtLevel(lines[i], level);
             // Collect the entire entry before deciding whether a compact list item is a map.
             StringBuilder children = new StringBuilder();
-            while (i < lines.length && getLeadingSpaces(lines[i]) > level) {
+            while (i < lines.length && (getLeadingSpaces(lines[i]) > level
+                    || (sameIndentList && isListItemAtLevel(lines[i], level)))) {
                 children.append("\n").append(lines[i++]);
             }
             if (isList) {
-                String item = line.stripLeading().substring(1).stripLeading();
+                String item = entry.substring(1).stripLeading();
                 if (item.isEmpty()) {
                     items.add(processNestedString(children.toString()));
                 } else if (mappingSeparator(item, !children.isEmpty()) >= 0) {
@@ -506,14 +517,15 @@ public class DefaultConfigLoader implements IConfigLoader{
                     }
                 }
             } else {
-                String entry = line.stripLeading();
-                int separator = mappingSeparator(entry, true);
                 if (separator < 0) {
                     logger.warn("Skipping nested Config Server entry without a mapping separator");
                     continue;
                 }
                 String key = entry.substring(0, separator);
                 String value = entry.substring(separator + 1).stripLeading();
+                if (!value.isEmpty() && !children.isEmpty()) {
+                    logger.warn("Ignoring indented lines after a scalar Config Server map value");
+                }
                 entries.put(key, value.isEmpty() && !children.isEmpty()
                         ? processNestedString(children.toString()) : value);
             }
