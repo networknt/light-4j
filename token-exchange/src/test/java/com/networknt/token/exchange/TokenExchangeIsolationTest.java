@@ -43,7 +43,7 @@ class TokenExchangeIsolationTest {
                             exchange.sendResponseHeaders(503, -1);
                             return;
                         }
-                    } catch (InterruptedException e) {
+                    } catch (InterruptedException _) {
                         Thread.currentThread().interrupt();
                         return;
                     }
