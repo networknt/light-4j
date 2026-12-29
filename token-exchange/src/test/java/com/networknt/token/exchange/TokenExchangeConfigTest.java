@@ -75,14 +75,14 @@ class TokenExchangeConfigTest {
 
     @Test
     void rejectsPrefixesThatNormalizeToEmpty() {
-        var paths = Map.of(";v=1", "basic");
-        assertThrows(IllegalArgumentException.class, () -> load(Map.of("pathAuthMappings", paths)));
+        Map<String, Object> values = Map.of("pathAuthMappings", Map.of(";v=1", "basic"));
+        assertThrows(IllegalArgumentException.class, () -> load(values));
     }
 
     @Test
     void rejectsDuplicateNormalizedPrefixes() {
-        var paths = Map.of("/files/private", "basic", "/files%2fprivate", "jwt_bearer");
-        var error = assertThrows(IllegalArgumentException.class, () -> load(Map.of("pathAuthMappings", paths)));
+        Map<String, Object> values = Map.of("pathAuthMappings", Map.of("/files/private", "basic", "/files%2fprivate", "jwt_bearer"));
+        var error = assertThrows(IllegalArgumentException.class, () -> load(values));
         assertTrue(error.getMessage().contains("/files/private"));
     }
 
