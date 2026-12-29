@@ -15,7 +15,6 @@ import org.slf4j.LoggerFactory;
 
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
-import java.security.cert.X509Certificate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,9 +28,6 @@ class JwtVerifierObservabilityTest extends JwtVerifierJwkBase {
     // Load client.yml by name. ClientConfig.get() keeps using the last file name an earlier test asked for.
     private final Map<String, Object> originalClient = ClientConfig.get(ClientConfig.CONFIG_NAME).getMappedConfig();
     private final Map<String, Object> originalSecurity = SecurityConfig.load().getMappedConfig();
-    private final SecurityConfig oldConfig = JwtVerifier.config;
-    private final Map<String, X509Certificate> oldCertificates = JwtVerifier.certMap;
-    private final List<String> oldFingerprints = JwtVerifier.fingerPrints;
     private final Logger verifierLogger = (Logger) LoggerFactory.getLogger(JwtVerifier.class);
     private final ListAppender<ILoggingEvent> logs = new ListAppender<>();
     private final AtomicInteger calls = new AtomicInteger();
@@ -49,9 +45,6 @@ class JwtVerifierObservabilityTest extends JwtVerifierJwkBase {
         if (server != null) server.stop(0);
         replace(ClientConfig.CONFIG_NAME, originalClient);
         replace(SecurityConfig.CONFIG_NAME, originalSecurity);
-        JwtVerifier.config = oldConfig;
-        JwtVerifier.certMap = oldCertificates;
-        JwtVerifier.fingerPrints = oldFingerprints;
     }
 
     @Test
