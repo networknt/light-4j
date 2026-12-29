@@ -114,7 +114,7 @@ public class ServiceDictConfig {
     }
 
     private void setMap() {
-        Map<String, String> rawMapping = null;
+        Map<String, String> rawMapping;
         if(mappedConfig.get(MAPPING) != null) {
             if(mappedConfig.get(MAPPING) instanceof String) {
                 String s = (String)mappedConfig.get(MAPPING);
@@ -128,12 +128,14 @@ public class ServiceDictConfig {
                         throw new ConfigException("Invalid JSON in serviceDict mapping: " + e.getMessage());
                     }
                 } else {
+                    // Normalize before insertion so duplicates retain their first position and last value.
                     Map<String, String> map = new LinkedHashMap<>();
                     for(String keyValue : s.split(" *& *")) {
                         String[] pairs = keyValue.split(" *= *", 2);
-                        map.put(pairs[0], pairs.length == 1 ? "" : pairs[1]);
+                        map.put(HandlerUtils.toInternalKey(pairs[0]), pairs.length == 1 ? "" : pairs[1]);
                     }
-                    rawMapping = map;
+                    mapping = Collections.unmodifiableMap(map);
+                    return;
                 }
             } else if (mappedConfig.get(MAPPING) instanceof Map) {
                 rawMapping = (Map<String, String>) mappedConfig.get(MAPPING);
