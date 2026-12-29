@@ -106,6 +106,31 @@ public class DefaultConfigLoaderTest {
                 Map.of("${key: default}", "https://host/token", "db:5432", "${port:5432}")), configs.get("targets"));
     }
 
+    private Object parseNested(String input) throws Exception {
+        Method method = DefaultConfigLoader.class.getDeclaredMethod("processNestedString", String.class);
+        method.setAccessible(true);
+        return method.invoke(configLoader, input);
+    }
+
+    @Test
+    void keepsCompactListMappingsWithContinuationFieldsTogether() throws Exception {
+        Assertions.assertEquals(List.of(Map.of("prefix", "/orders", "jwt", "true"), "db:5432"),
+                parseNested("\n  - prefix:/orders\n    jwt: true\n  - db:5432"));
+    }
+
+    @Test
+    void acceptsBareListMarkersAtDifferentIndentations() throws Exception {
+        Assertions.assertEquals(List.of(Map.of("id", "1")), parseNested("\n    -\n      id: 1"));
+        Assertions.assertEquals(List.of("a", Map.of("id", "2")), parseNested("\n- a\n-\n  id: 2"));
+    }
+
+    @Test
+    void retainsEmptyValuesAndSkipsMalformedEntries() throws Exception {
+        var entries = (Map<?, ?>) parseNested("\n  proxyHost:\n  malformed\n    ignored: true\n  port: 8080\n  end:");
+        Assertions.assertEquals(Map.of("proxyHost", "", "port", "8080", "end", ""), entries);
+        Assertions.assertEquals(List.of("proxyHost", "port", "end"), List.copyOf(entries.keySet()));
+    }
+
     @Test
     public void testProcessNestedMap() throws Exception {
         Map<String, Object> map = new HashMap<>();
