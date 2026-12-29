@@ -86,6 +86,10 @@ public interface LightHttpHandler extends HttpHandler {
 
     /** Resolve a missing HTTP status after custom mapping, preserving supplied error details. */
     static Status withFallback(Status status) {
+        return withFallback(status, true);
+    }
+
+    private static Status withFallback(Status status, boolean logError) {
         if (status.getStatusCode() != 0) return status;
 
         var fallback = new Status(ERROR_NOT_DEFINED, status.getCode());
@@ -95,7 +99,14 @@ public interface LightHttpHandler extends HttpHandler {
                     "Error code " + status.getCode() + " is not defined in status.yml file");
         }
         if (status.getMessage() != null && !status.getMessage().isEmpty()) fallback.setMessage(status.getMessage());
-        if (status.getDescription() != null && !status.getDescription().isEmpty()) fallback.setDescription(status.getDescription());
+        if (status.getDescription() != null && !status.getDescription().isEmpty()) {
+            // The supplied description replaces the only mention of the original code.
+            if (logError && logger.isWarnEnabled()) {
+                String code = String.valueOf(status.getCode()).replace('\r', ' ').replace('\n', ' ');
+                logger.warn("Missing HTTP status for code {}, using {}", code, ERROR_NOT_DEFINED);
+            }
+            fallback.setDescription(status.getDescription());
+        }
         if (status.getSeverity() != null) fallback.setSeverity(status.getSeverity());
         fallback.setMetadata(status.getMetadata());
         return fallback;
@@ -103,7 +114,7 @@ public interface LightHttpHandler extends HttpHandler {
 
     /** Sends a standard error response with caller-controlled error logging. */
     default void setExchangeStatus(HttpServerExchange exchange, boolean logError, String code, Object... args) {
-        writeExchangeStatus(exchange, resolveStatus(code, args), logError);
+        writeExchangeStatus(exchange, withFallback(new Status(code, args), logError), logError);
     }
 
     /**
@@ -128,7 +139,7 @@ public interface LightHttpHandler extends HttpHandler {
             statusWrapper = null;
         }
 
-        status = withFallback(statusWrapper == null ? status : statusWrapper.wrap(status, ex));
+        status = withFallback(statusWrapper == null ? status : statusWrapper.wrap(status, ex), logError);
         ex.setStatusCode(status.getStatusCode());
         ex.getResponseHeaders().put(Headers.CONTENT_TYPE, ContentType.APPLICATION_JSON.value());
 

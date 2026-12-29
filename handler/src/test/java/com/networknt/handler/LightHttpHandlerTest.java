@@ -16,6 +16,9 @@
 
 package com.networknt.handler;
 
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.networknt.config.Config;
 import com.networknt.service.SingletonServiceFactory;
 import com.networknt.status.Status;
@@ -35,6 +38,7 @@ import java.time.Duration;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.Mockito.*;
 
 class LightHttpHandlerTest {
@@ -120,6 +124,29 @@ class LightHttpHandlerTest {
         assertEquals(metadata, missing.getMetadata());
         handler.setExchangeStatus(exchange, missing);
         assertResponse(new Status("ERR10042", metadata, MISSING));
+    }
+
+    @Test
+    void fallbackLogsOriginalCodeOnlyWhenLoggingIsEnabled() {
+        var logger = (Logger) LightHttpHandler.logger;
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        var catalog = Status.getConfig();
+        String code = "DOWN1";
+        var previous = catalog.put(code, Map.of("description", "Downstream failed"));
+        try {
+            handler.setExchangeStatus(exchange, false, code);
+            assertTrue(events.list.stream().noneMatch(event -> event.getFormattedMessage().contains(code)));
+            var resolved = LightHttpHandler.resolveStatus(code);
+            assertEquals("Downstream failed", resolved.getDescription());
+            assertTrue(events.list.stream().anyMatch(event -> event.getFormattedMessage().contains(code)));
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+            if (previous == null) catalog.remove(code);
+            else catalog.put(code, previous);
+        }
     }
 
     @Test
