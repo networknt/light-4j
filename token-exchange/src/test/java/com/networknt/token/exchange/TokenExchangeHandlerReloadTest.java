@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.networknt.config.Config;
+import com.networknt.status.Status;
 import com.networknt.token.exchange.handler.TokenExchangeHandler;
 import com.sun.net.httpserver.HttpServer;
 import io.undertow.Undertow;
@@ -85,6 +86,23 @@ class TokenExchangeHandlerReloadTest {
 
     @Test
     void providerFailureAfterReloadStopsTheChain() throws Exception {
+        assertProviderFailure();
+    }
+
+    @Test
+    void providerFailureWithLegacyStatusCatalog() throws Exception {
+        var catalog = Status.getConfig();
+        var saved = catalog.remove("ERR11648");
+        try {
+            assertProviderFailure();
+        } finally {
+            if (saved != null) {
+                catalog.put("ERR11648", saved);
+            }
+        }
+    }
+
+    private void assertProviderFailure() throws Exception {
         assertEquals("initial", exchange("first"));
         var calls = new AtomicInteger();
         var provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -107,6 +125,7 @@ class TokenExchangeHandlerReloadTest {
             assertTrue(response.body().contains("ERR11648"), response.body());
             assertTrue(response.body().contains("TOKEN_EXCHANGE_FAILED"), response.body());
             assertTrue(response.body().contains("HTTP 503"), response.body());
+            assertTrue(response.body().contains("\"ERROR\""), response.body());
             assertEquals(1, forwarded.get(), "Only the request before reload should reach the next handler");
         } finally {
             provider.stop(0);
@@ -152,6 +171,16 @@ class TokenExchangeHandlerReloadTest {
             }
         }
         assertEquals(0, forwarded.get(), "A rejected request must not reach the next handler");
+    }
+
+    @Test
+    void encodedSeparatorsUseTheSameAuthMapping() throws Exception {
+        reload(Map.of("/payments/api", "BASIC"), Map.of("first", "one"), Map.of("one", schema("!ref(request.path)")));
+        for (String path : List.of("/payments%2Fapi/x", "/payments%5Capi/x", "/payments%2f/api/x", "/payments%5capi/x")) {
+            var response = sendPath(path, basic("first"));
+            assertEquals(200, response.statusCode());
+            assertEquals(path, response.body());
+        }
     }
 
     @Test

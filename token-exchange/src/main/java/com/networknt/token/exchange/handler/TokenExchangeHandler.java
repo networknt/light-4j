@@ -57,6 +57,7 @@ import java.util.regex.Pattern;
 public class TokenExchangeHandler implements MiddlewareHandler {
     private static final Logger logger = LoggerFactory.getLogger(TokenExchangeHandler.class);
     private static final String STATUS_TOKEN_EXCHANGE_FAILED = "ERR11648";
+    private static final Pattern ALTERNATE_SEPARATOR = Pattern.compile("\\\\|%2[fF]|%5[cC]");
     private static final Pattern REPEATED_SLASHES = Pattern.compile("/{2,}");
 
     private volatile HttpHandler next;
@@ -136,8 +137,19 @@ public class TokenExchangeHandler implements MiddlewareHandler {
     private static Status exchangeFailure(String reason) {
         Status status = new Status(STATUS_TOKEN_EXCHANGE_FAILED, reason);
         // ERR11648 defaults to 400. This handler's contract is 401.
+        if (status.getStatusCode() == 0) {
+            return new Status(401, STATUS_TOKEN_EXCHANGE_FAILED, "TOKEN_EXCHANGE_FAILED",
+                    "Token exchange failed " + reason + ".");
+        }
         status.setStatusCode(401);
         return status;
+    }
+
+    private static String normalizePolicyPath(String path) {
+        if (path.indexOf('%') >= 0 || path.indexOf('\\') >= 0) {
+            path = ALTERNATE_SEPARATOR.matcher(path).replaceAll("/");
+        }
+        return path.contains("//") ? REPEATED_SLASHES.matcher(path).replaceAll("/") : path;
     }
 
     /**
@@ -165,8 +177,7 @@ public class TokenExchangeHandler implements MiddlewareHandler {
             String path = exchange.getRequestPath();
 
             // Normalize only for policy lookup. Keep the original path for templates and downstream handlers.
-            String policyPath = path.contains("//") ? REPEATED_SLASHES.matcher(path).replaceAll("/") : path;
-            AuthType authType = config.resolveAuthTypeFromPath(policyPath);
+            AuthType authType = config.resolveAuthTypeFromPath(normalizePolicyPath(path));
             if (authType == null) {
                 logger.warn("No auth type resolved for path: {}", path);
                 return null;
