@@ -219,9 +219,22 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         if (policy.isSwt()) {
             AbstractSwtVerifyHandler.currentVerifier();
             return invoke(SWT, AbstractSwtVerifyHandler.class, handler ->
-                    handler.handleSwt(exchange, path, policy.getSwtServiceIds()));
+                    verifySwtPolicy(handler, exchange, path, policy));
         }
         return unsupportedAuthorization();
+    }
+
+    private static Status verifySwtPolicy(AbstractSwtVerifyHandler handler, HttpServerExchange exchange,
+                                          String path, UnifiedPathPrefixAuth policy) throws Exception {
+        var key = AbstractSwtVerifyHandler.HEADER_SERVICE_ID;
+        String recipient = policy.getSwtHeaderServiceId();
+        String previous = recipient == null ? exchange.removeAttachment(key) : exchange.putAttachment(key, recipient);
+        try {
+            return handler.handleSwt(exchange, path, policy.getSwtServiceIds());
+        } finally {
+            if (previous == null) exchange.removeAttachment(key);
+            else exchange.putAttachment(key, previous);
+        }
     }
 
     private static Status unsupportedAuthorization() {

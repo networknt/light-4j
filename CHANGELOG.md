@@ -8,6 +8,8 @@
 
 ### Fixed
 
+- SWT introspection no longer sends client credentials from headers to every service in a multi-service list. **Before upgrading**, set `swtHeaderServiceId` on each `pathPrefixAuths` rule that needs a header override, for example `swtHeaderServiceId: service2` alongside `swtServiceIds: [service1, service2]`. The ID must be in the list and requires `multipleAuthServers: true` in `client.yml`. Other services use their configured credentials. If omitted, all services in a multi-service list use configured credentials. Single-service and path-based overrides are unchanged. See [#2920](https://github.com/networknt/light-4j/issues/2920).
+
 - Preserve URLs, host:port pairs and placeholder defaults in nested Config Server JSON maps and lists (#2967). Scalars remain strings. Use `- key: value` for list mappings. A standalone `- key:value` is a string, while a compact item followed by indented fields remains one map. Lists may start at the same indentation as their key. Bare list markers work at any indentation. Unsupported indented text after scalar values produces a warning without logging its contents. Keys without values such as `proxyHost:` retain an empty string, and malformed lines without a separator produce a warning.
 
 - **Before upgrading custom error responses**, check any `Status` subclass returned by a `StatusWrapper` or handler. `LightHttpHandler` now passes raw descriptions to `toStringConditionally()`. Overrides that build JSON must serialize all string values with a JSON encoder. Directly inserting raw text can produce invalid JSON or let request data add fields. Remove any manual escaping before passing descriptions to the built-in `Status` serializer to avoid double escaping.
