@@ -28,7 +28,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xnio.Bits;
 
-import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Pattern;
@@ -110,7 +110,8 @@ public class WhitelistConfig {
             externalizedKeyName = PATHS,
             description = """
                     List of path prefixes and their access rules. It supports IPv4 and IPv6 with Exact, Wildcard and
-                    Slash format. The path prefix is defined as request path prefix only without differentiate method.
+                    Slash format. The first matching prefix wins for all HTTP methods. Prefixes match whole path
+                    segments. Put specific paths first and use / last as a catch-all. Blank prefixes are ignored.
                     The following format is the YAML format suitable for externalized values.yml in local filesystem.
                      /health/com.networknt.petstore-1.0.0:
                        - 127.0.0.1
@@ -130,7 +131,7 @@ public class WhitelistConfig {
                     """,
             valueTypeOneOf = {List.class, String.class}
     )
-    Map<String, IpAcl> prefixAcl = new HashMap<>();
+    Map<String, IpAcl> prefixAcl = new LinkedHashMap<>();
 
     private Map<String, Object> mappedConfig;
 
@@ -236,9 +237,14 @@ public class WhitelistConfig {
     }
 
     public void setPaths(Map<String, Object> paths) {
-        for(Map.Entry<String, Object> entry: paths.entrySet()) {
-            for(String peer: (List<String>)entry.getValue()) {
-                addRule(entry.getKey(), peer, !this.defaultAllow);
+        for (Map.Entry<String, Object> entry : paths.entrySet()) {
+            String prefix = entry.getKey();
+            if (prefix == null || prefix.isBlank()) {
+                logger.warn("Skipping blank prefix in whitelist paths. Use '/' to match all paths.");
+                continue;
+            }
+            for (String peer : (List<String>) entry.getValue()) {
+                addRule(prefix, peer, !this.defaultAllow);
             }
         }
     }
