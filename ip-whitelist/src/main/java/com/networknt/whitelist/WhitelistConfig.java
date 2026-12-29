@@ -116,6 +116,7 @@ public class WhitelistConfig {
                     Put specific paths first and use / last as a catch-all. Blank prefixes are ignored.
                     Prefixes and request paths use the same separators and ignore path parameters.
                     Prefixes must be unique after normalization.
+                    Each nonblank prefix requires a non-empty list of IP rules. Empty or null lists fail configuration loading.
                     The following format is the YAML format suitable for externalized values.yml in local filesystem.
                      /health/com.networknt.petstore-1.0.0:
                        - 127.0.0.1
@@ -251,7 +252,11 @@ public class WhitelistConfig {
             if (!prefixes.add(prefix)) {
                 throw new ConfigException("Duplicate whitelist path after normalization: " + prefix);
             }
-            for (String peer : (List<String>) entry.getValue()) {
+            List<String> peers = (List<String>) entry.getValue();
+            if (peers == null || peers.isEmpty()) {
+                throw new ConfigException("Whitelist path '" + entry.getKey() + "' requires a non-empty list of IP rules");
+            }
+            for (String peer : peers) {
                 addRule(prefix, peer, !this.defaultAllow);
             }
         }

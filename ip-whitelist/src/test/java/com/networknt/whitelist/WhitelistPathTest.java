@@ -20,8 +20,12 @@ import com.networknt.config.Config;
 import com.networknt.config.ConfigException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.Arguments;
+import org.junit.jupiter.params.provider.MethodSource;
 
 import java.net.InetAddress;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -41,6 +45,42 @@ class WhitelistPathTest {
     private WhitelistConfig load(boolean defaultAllow, Object paths) {
         Config.getInstance().putInConfigCache(CONFIG, Map.of("defaultAllow", defaultAllow, "paths", paths));
         return WhitelistConfig.load(CONFIG);
+    }
+
+    static List<Arguments> invalidAddressLists() {
+        var cases = new ArrayList<Arguments>();
+        for (boolean defaultAllow : List.of(true, false)) {
+            for (boolean withRoot : List.of(true, false)) {
+                for (boolean nullList : List.of(true, false)) {
+                    var paths = new LinkedHashMap<String, Object>();
+                    paths.put("/admin", nullList ? null : List.of());
+                    if (withRoot) {
+                        paths.put("/", List.of("192.0.2.1"));
+                    }
+                    cases.add(Arguments.of(defaultAllow, paths));
+                    String json = "{\"/admin\":" + (nullList ? "null" : "[]")
+                            + (withRoot ? ",\"/\":[\"192.0.2.1\"]" : "") + "}";
+                    cases.add(Arguments.of(defaultAllow, json));
+                }
+            }
+        }
+        return cases;
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidAddressLists")
+    void rejectsMissingAddressesForConfiguredPath(boolean defaultAllow, Object paths) {
+        var error = assertThrows(ConfigException.class, () -> load(defaultAllow, paths));
+        assertTrue(error.getMessage().contains("/admin"));
+        assertTrue(error.getMessage().contains("non-empty list"));
+    }
+
+    @Test
+    void emptyPathsMapStillUsesDefaultAllow() {
+        for (boolean allow : List.of(true, false)) {
+            assertEquals(allow, handler.isAllowed(peer, "/admin", load(allow, Map.of())));
+            assertEquals(allow, handler.isAllowed(peer, "/admin", load(allow, "{}")));
+        }
     }
 
     @Test
