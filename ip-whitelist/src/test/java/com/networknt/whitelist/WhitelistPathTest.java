@@ -76,16 +76,23 @@ class WhitelistPathTest {
     }
 
     @Test
-    void disabledHandlerToleratesEmptyAndNullLists() {
+    void disabledHandlerIgnoresInvalidPaths() {
         var paths = new LinkedHashMap<String, Object>();
         paths.put("/admin", List.of());
         paths.put("/users", null);
+        paths.put("/invalid", java.util.Collections.singletonList(null));
         Config.getInstance().putInConfigCache(CONFIG, Map.of("enabled", false, "paths", paths));
         assertFalse(new WhitelistHandler(CONFIG).isEnabled());
     }
 
-    @Test
-    void invalidReloadKeepsTheEntirePreviousPolicyUntilCorrected() {
+    static List<List<String>> invalidReloadRules() {
+        return List.of(List.of(), List.of("FE45:0:0:0:0:0:0:00G1"),
+                List.of("FE45:0:0:0:0:0:00G1:*"), List.of("FE45:0:0:0:0:0:0:00G1/64"));
+    }
+
+    @ParameterizedTest
+    @MethodSource("invalidReloadRules")
+    void invalidReloadKeepsTheEntirePreviousPolicyUntilCorrected(List<String> rules) {
         Config cache = Config.getInstance();
         String name = WhitelistConfig.CONFIG_NAME;
         var original = cache.getJsonMapConfig(name);
@@ -94,7 +101,7 @@ class WhitelistPathTest {
                     "paths", Map.of("/admin", List.of("192.0.2.1"))));
             var previous = WhitelistConfig.load();
             cache.putInConfigCache(name, Map.of("enabled", true, "defaultAllow", true,
-                    "paths", Map.of("/admin", List.of())));
+                    "paths", Map.of("/admin", rules)));
             assertSame(previous, WhitelistConfig.load());
             assertFalse(handler.isAllowed(peer, "/admin", WhitelistConfig.load()));
             assertFalse(handler.isAllowed(peer, "/other", WhitelistConfig.load()));
@@ -102,6 +109,22 @@ class WhitelistPathTest {
             cache.putInConfigCache(name, Map.of("enabled", true, "defaultAllow", true,
                     "paths", Map.of("/admin", List.of("192.0.2.1"))));
             assertTrue(handler.isAllowed(peer, "/admin", WhitelistConfig.load()));
+        } finally {
+            cache.putInConfigCache(name, original);
+            WhitelistConfig.load();
+        }
+    }
+
+    @Test
+    void disablingOnReloadIgnoresMalformedPaths() {
+        Config cache = Config.getInstance();
+        String name = WhitelistConfig.CONFIG_NAME;
+        var original = cache.getJsonMapConfig(name);
+        try {
+            cache.putInConfigCache(name, Map.of("enabled", true, "paths", Map.of()));
+            assertTrue(WhitelistConfig.load().isEnabled());
+            cache.putInConfigCache(name, Map.of("enabled", false, "paths", Map.of("/admin", List.of("bad"))));
+            assertFalse(WhitelistConfig.load().isEnabled());
         } finally {
             cache.putInConfigCache(name, original);
             WhitelistConfig.load();
