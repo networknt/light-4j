@@ -50,6 +50,19 @@ class HmacRuntimeValidationTest {
     }
 
     @Test
+    void normalizedOverlapsAreRejectedAtLoadAndAtRuntime() {
+        var hmac = Map.<String, Object>of("prefix", "/webhook//github", "hmacProfile", "github");
+        var earlier = Map.<String, Object>of("prefix", "/webhook/github", "apikey", true);
+        var rules = List.of(earlier, hmac);
+        Assertions.assertThrows(ConfigException.class, () -> unified("normalized-shadow", rules, List.of()));
+        var config = unified("normalized-runtime", List.of(hmac), List.of());
+        config.setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(rules));
+        Assertions.assertThrows(ConfigException.class, () -> runtime("normalized-shadow-runtime", config));
+        Assertions.assertThrows(ConfigException.class,
+                () -> unified("normalized-anonymous", List.of(hmac), List.of("/webhook%2Fgithub")));
+    }
+
+    @Test
     void rejectsRealOverlapsInBothDirectionsIncludingTrailingSlashes() {
         for (String parent : List.of("/webhook", "/webhook/")) {
             String child = "/webhook/github";

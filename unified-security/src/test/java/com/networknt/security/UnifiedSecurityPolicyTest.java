@@ -288,7 +288,7 @@ class UnifiedSecurityPolicyTest {
         var exchange = request("apikey", null);
         exchange.setRequestPath(path);
         var standalone = (ApiKeyHandler) handlers.get("apikey");
-        assertTrue(standalone.handleApiKey(exchange, path));
+        assertTrue(standalone.handleRequiredApiKey(exchange, path));
         assertNull(unified.verifyUnifiedSecurity(exchange));
         assertEquals(path, exchange.getRequestPath());
     }
@@ -296,7 +296,7 @@ class UnifiedSecurityPolicyTest {
     @Test
     void normalizedApiKeyPolicyHonorsRuleOrder() throws Exception {
         var config = UnifiedSecurityConfig.load();
-        var key = Map.<String, Object>of("prefix", "/apikey//item", "apikey", true);
+        var key = Map.<String, Object>of("prefix", "/apikey/item", "apikey", true);
         var jwt = Map.<String, Object>of("prefix", "/apikey", "jwt", true);
         var exchange = request("apikey", null);
         exchange.setRequestPath("/apikey/item");
@@ -306,6 +306,40 @@ class UnifiedSecurityPolicyTest {
         assertNotNull(unified.verifyUnifiedSecurity(exchange));
         exchange.setRequestPath("//apikey/item");
         assertNotNull(unified.verifyUnifiedSecurity(exchange));
+    }
+
+    @Test
+    void normalizedOnlyKeyMatchPreservesRawAuthorization() throws Exception {
+        var key = Map.<String, Object>of("prefix", "/apikey/item", "apikey", true);
+        var jwt = Map.<String, Object>of("prefix", "/apikey", "jwt", true);
+        UnifiedSecurityConfig.load().setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(key, jwt)));
+        var exchange = request("apikey", JWT);
+        exchange.setRequestPath("/apikey/item%2Fx");
+        assertNull(unified.verifyUnifiedSecurity(exchange));
+        assertEquals("jwt", verifiedBy);
+        exchange.getRequestHeaders().remove(Headers.AUTHORIZATION);
+        assertNotNull(unified.verifyUnifiedSecurity(exchange));
+    }
+
+    @Test
+    void earlierNormalizedAuthorizationIsNotLostAtAnApiKeyRule() throws Exception {
+        var jwt = Map.<String, Object>of("prefix", "/apikey//item", "jwt", true);
+        var key = Map.<String, Object>of("prefix", "/apikey", "apikey", true);
+        var fallback = Map.<String, Object>of("prefix", "/", "jwt", true);
+        UnifiedSecurityConfig.load().setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(jwt, key, fallback)));
+        var exchange = request("apikey", JWT);
+        exchange.setRequestPath("//apikey/item");
+        assertNull(unified.verifyUnifiedSecurity(exchange));
+        assertEquals("jwt", verifiedBy);
+    }
+
+    @Test
+    void firstNormalizedNonKeyPolicyStillWins() throws Exception {
+        var jwt = Map.<String, Object>of("prefix", "/reports/internal", "jwt", true);
+        var fallback = Map.<String, Object>of("prefix", "/", "sjwt", true);
+        UnifiedSecurityConfig.load().setPathPrefixAuths(UnifiedSecurityConfig.populatePathPrefixAuths(List.of(jwt, fallback)));
+        assertNull(unified.verifyUnifiedSecurity(request("reports//internal", JWT)));
+        assertEquals("jwt", verifiedBy);
     }
 
     @Test

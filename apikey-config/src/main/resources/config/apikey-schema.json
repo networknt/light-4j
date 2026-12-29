@@ -15,7 +15,7 @@
     },
     "pathPrefixAuths" : {
       "type" : "array",
-      "description" : "Each entry requires a pathPrefix starting with /, a headerName and an apiKey.\nA key grants access to whole path segments. /orders covers /orders and /orders/1 but excludes /orders-admin.\nA trailing slash matches descendants only. Use / for all absolute paths.\nStandalone mode denies partial matches unless another matching entry grants access.\n",
+      "description" : "Each entry requires a pathPrefix starting with /, a headerName and an apiKey.\nMatching normalizes separators and removes path parameters without rewriting the configured prefix.\nUse identical prefix spelling for multiple keys on one path. Conflicting spellings are rejected when enabled.\nA key grants access to whole path segments. /orders covers /orders and /orders/1 but excludes /orders-admin.\nA trailing slash matches descendants only. Use / for all absolute paths.\nStandalone mode denies partial matches unless another matching entry grants access.\n",
       "items" : {
         "type" : "object",
         "properties" : {

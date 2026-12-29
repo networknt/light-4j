@@ -11,7 +11,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.networknt.server.ModuleRegistry;
-import com.networknt.utility.PathPolicy;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -65,6 +64,8 @@ public class ApiKeyConfig {
             items = ApiKey.class,
             description = """
                     Each entry requires a pathPrefix starting with /, a headerName and an apiKey.
+                    Matching normalizes separators and removes path parameters without rewriting the configured prefix.
+                    Use identical prefix spelling for multiple keys on one path. Conflicting spellings are rejected when enabled.
                     A key grants access to whole path segments. /orders covers /orders and /orders/1 but excludes /orders-admin.
                     A trailing slash matches descendants only. Use / for all absolute paths.
                     Standalone mode denies partial matches unless another matching entry grants access.
@@ -74,15 +75,12 @@ public class ApiKeyConfig {
 
 
     private final Map<String, Object> mappedConfig;
-    private static volatile ApiKeyConfig instance;
+    private record CachedConfig(Map<String, Object> source, ApiKeyConfig active) {}
+    private static volatile CachedConfig cached;
 
-    private ApiKeyConfig(String configName) {
-        mappedConfig = Config.getInstance().getJsonMapConfig(configName);
+    private ApiKeyConfig(Map<String, Object> source) {
+        mappedConfig = source;
         setConfigData();
-    }
-
-    private ApiKeyConfig() {
-        this(CONFIG_NAME);
     }
 
     public static ApiKeyConfig load() {
@@ -90,29 +88,31 @@ public class ApiKeyConfig {
     }
 
     public static ApiKeyConfig load(String configName) {
-        if (CONFIG_NAME.equals(configName)) {
-            Map<String, Object> mappedConfig = Config.getInstance().getJsonMapConfig(configName);
-            if (instance != null && instance.getMappedConfig() == mappedConfig) {
-                return instance;
-            }
-            synchronized (ApiKeyConfig.class) {
-                mappedConfig = Config.getInstance().getJsonMapConfig(configName);
-                if (instance != null && instance.getMappedConfig() == mappedConfig) {
-                    return instance;
-                }
-                instance = new ApiKeyConfig(configName);
-                // Register the module with the configuration. masking the apiKey property.
-                // As apiKeys are in the config file, we need to mask them.
-                List<String> masks = new ArrayList<>();
-                // if hashEnabled, there is no need to mask in the first place.
-                if(!instance.hashEnabled) {
-                    masks.add("apiKey");
-                }
-                ModuleRegistry.registerModule(configName, ApiKeyConfig.class.getName(), Config.getNoneDecryptedInstance().getJsonMapConfigNoCache(configName), masks);
-                return instance;
-            }
+        var source = Config.getInstance().getJsonMapConfig(configName);
+        if (!CONFIG_NAME.equals(configName)) return new ApiKeyConfig(source);
+        var current = cached;
+        return current != null && current.source() == source ? current.active() : reload();
+    }
+
+    private static synchronized ApiKeyConfig reload() {
+        var source = Config.getInstance().getJsonMapConfig(CONFIG_NAME);
+        var current = cached;
+        if (current != null && current.source() == source) return current.active();
+        ApiKeyConfig next;
+        try {
+            next = new ApiKeyConfig(source);
+        } catch (RuntimeException e) {
+            if (current == null || !current.active().isEnabled()) throw e;
+            // Remember the rejected source identity so subsequent requests do not retry or log it.
+            logger.error("Rejected API key reload ({}). Keeping the active configuration.", e.getClass().getSimpleName());
+            cached = new CachedConfig(source, current.active());
+            return current.active();
         }
-        return new ApiKeyConfig(configName);
+        List<String> masks = next.hashEnabled ? List.of() : List.of(API_KEY);
+        ModuleRegistry.registerModule(CONFIG_NAME, ApiKeyConfig.class.getName(),
+                Config.getNoneDecryptedInstance().getJsonMapConfigNoCache(CONFIG_NAME), masks);
+        cached = new CachedConfig(source, next);
+        return next;
     }
 
     public boolean isEnabled() {
@@ -120,6 +120,7 @@ public class ApiKeyConfig {
     }
 
     public void setEnabled(boolean enabled) {
+        if (enabled && pathPrefixAuths != null) validateRules(pathPrefixAuths, true);
         this.enabled = enabled;
     }
 
@@ -136,8 +137,12 @@ public class ApiKeyConfig {
     }
 
     public void setPathPrefixAuths(List<ApiKey> pathPrefixAuths) {
-        if (pathPrefixAuths != null) normalizePrefixes(pathPrefixAuths);
-        this.pathPrefixAuths = pathPrefixAuths;
+        if (pathPrefixAuths == null) {
+            this.pathPrefixAuths = null;
+            return;
+        }
+        validateRules(pathPrefixAuths, enabled);
+        this.pathPrefixAuths = pathPrefixAuths.stream().map(ApiKey::copy).toList();
     }
 
     public Map<String, Object> getMappedConfig() {
@@ -169,11 +174,10 @@ public class ApiKeyConfig {
                         try {
                             List<Map<String, Object>> values = Config.getInstance().getMapper().readValue(jsonList, new TypeReference<>() {
                             });
-                            pathPrefixAuths = populatePathPrefixAuths(values);
+                            pathPrefixAuths = populatePathPrefixAuths(values, enabled);
                         } catch (ConfigException e) {
                             throw e;
                         } catch (Exception e) {
-                            logger.error("Exception:", e);
                             throw new ConfigException("could not parse the pathPrefixAuth json with a list of string and object.");
                         }
                     } else {
@@ -183,7 +187,7 @@ public class ApiKeyConfig {
                 case List<?> authList when authList.stream().allMatch(item -> item instanceof Map<?, ?>) -> {
                     // the object is a list of map, we need convert it to PathPrefixAuth object.
                     @SuppressWarnings("unchecked") final var castAuthList = (List<Map<String, Object>>) authList;
-                    pathPrefixAuths = populatePathPrefixAuths(castAuthList);
+                    pathPrefixAuths = populatePathPrefixAuths(castAuthList, enabled);
                 }
                 default -> throw new ConfigException("pathPrefixAuth must be a list of string object map.");
             }
@@ -191,6 +195,10 @@ public class ApiKeyConfig {
     }
 
     public static List<ApiKey> populatePathPrefixAuths(List<Map<String, Object>> values) {
+        return populatePathPrefixAuths(values, true);
+    }
+
+    private static List<ApiKey> populatePathPrefixAuths(List<Map<String, Object>> values, boolean enabled) {
         List<ApiKey> pathPrefixAuths = new ArrayList<>();
         for (int index = 0; index < values.size(); index++) {
             Map<String, Object> value = values.get(index);
@@ -203,7 +211,7 @@ public class ApiKeyConfig {
             apiKey.setApiKey((String) value.get(API_KEY));
             pathPrefixAuths.add(apiKey);
         }
-        normalizePrefixes(pathPrefixAuths);
+        validateRules(pathPrefixAuths, enabled);
         return pathPrefixAuths;
     }
 
@@ -212,27 +220,30 @@ public class ApiKeyConfig {
                 + " must be a string starting with /. Use / for all absolute paths.");
     }
 
-    private static void normalizePrefixes(List<ApiKey> rules) {
+    private static void validateRules(List<ApiKey> rules, boolean enabled) {
         Map<String, Integer> firstIndex = new HashMap<>();
-        List<String> prefixes = new ArrayList<>(rules.size());
         for (int index = 0; index < rules.size(); index++) {
-            String prefix = rules.get(index).getPathPrefix();
-            if (prefix == null || !prefix.startsWith("/")) {
+            ApiKey rule = rules.get(index);
+            if (rule == null || rule.getPathPrefix() == null || !rule.getPathPrefix().startsWith("/")) {
                 throw invalidPrefix(index);
             }
-            String normalized = PathPolicy.normalizePath(prefix);
-            // Multiple keys may intentionally share a prefix. Do not silently combine distinct policies.
-            Integer first = firstIndex.putIfAbsent(normalized, index);
-            if (first != null && !prefix.equals(rules.get(first).getPathPrefix())) {
-                throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "]." + PATH_PREFIX
-                        + " normalizes to the same path as " + PATH_PREFIX_AUTHS + "[" + first + "]." + PATH_PREFIX
-                        + ". Use identical prefixes for multiple keys on one path.");
+            if (rule.getHeaderName() == null || rule.getHeaderName().isBlank()) {
+                throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "]." + HEADER_NAME + " is required.");
             }
-            prefixes.add(normalized);
+            if (rule.getApiKey() == null || rule.getApiKey().isBlank()) {
+                throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "]." + API_KEY + " is required.");
+            }
+            if (enabled) checkPrefixCollision(rules, firstIndex, index);
         }
-        // Validate the entire list before modifying any programmatically supplied entry.
-        for (int index = 0; index < rules.size(); index++) {
-            rules.get(index).setPathPrefix(prefixes.get(index));
+    }
+
+    private static void checkPrefixCollision(List<ApiKey> rules, Map<String, Integer> firstIndex, int index) {
+        ApiKey rule = rules.get(index);
+        Integer first = firstIndex.putIfAbsent(rule.normalizedPathPrefix(), index);
+        if (first != null && !rule.getPathPrefix().equals(rules.get(first).getPathPrefix())) {
+            throw new ConfigException(PATH_PREFIX_AUTHS + "[" + index + "]." + PATH_PREFIX
+                    + " normalizes to the same path as " + PATH_PREFIX_AUTHS + "[" + first + "]." + PATH_PREFIX
+                    + ". Use identical prefixes for multiple keys on one path.");
         }
     }
 }
