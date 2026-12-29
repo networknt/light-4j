@@ -16,6 +16,7 @@
 package com.networknt.router;
 
 import com.networknt.config.Config;
+import com.networknt.config.PathPrefixConfig;
 import com.networknt.config.ConfigException;
 import com.networknt.config.JsonMapper;
 import com.networknt.config.schema.*;
@@ -57,6 +58,7 @@ public class RouterConfig {
     private static final String STREAM_RESPONSE_HEADER_OVERWRITE = "streamResponseHeaderOverwrite";
     private static final String CONNECTION_PER_THREAD = "connectionsPerThread";
     private static final String SOFT_MAX_CONNECTIONS_PER_THREAD = "softMaxConnectionsPerThread";
+    private static final String PATH_PREFIX_MAX_CONNECTION_RETRIES = "pathPrefixMaxConnectionRetries";
     private static final String MAX_CONNECTION_RETRIES = "maxConnectionRetries";
     private static final String MAX_QUEUE_SIZE = "maxQueueSize";
     private static final String PRE_RESOLVE_FQDN_2_IP = "preResolveFQDN2IP";
@@ -222,6 +224,14 @@ public class RouterConfig {
             description = "Max Connection Retries"
     )
     int maxConnectionRetries;
+
+    @MapField(
+            configFieldName = PATH_PREFIX_MAX_CONNECTION_RETRIES,
+            externalizedKeyName = PATH_PREFIX_MAX_CONNECTION_RETRIES,
+            description = "Longest matching path segment prefix overrides global and target retries. Zero disables retries.",
+            valueType = Integer.class
+    )
+    Map<String, Integer> pathPrefixMaxConnectionRetries;
 
 
     @BooleanField(
@@ -446,6 +456,8 @@ public class RouterConfig {
         if(object != null ) connectionsPerThread = Config.loadIntegerValue(CONNECTION_PER_THREAD, object);
         object = getMappedConfig().get(SOFT_MAX_CONNECTIONS_PER_THREAD);
         if(object != null ) softMaxConnectionsPerThread = Config.loadIntegerValue(SOFT_MAX_CONNECTIONS_PER_THREAD, object);
+        pathPrefixMaxConnectionRetries = PathPrefixConfig.nonNegativeLimits(
+                PATH_PREFIX_MAX_CONNECTION_RETRIES, getMappedConfig().get(PATH_PREFIX_MAX_CONNECTION_RETRIES));
         object = getMappedConfig().get(MAX_CONNECTION_RETRIES);
         if(object != null ) maxConnectionRetries = Config.loadIntegerValue(MAX_CONNECTION_RETRIES, object);
         object = getMappedConfig().get(MAX_QUEUE_SIZE);
@@ -500,6 +512,10 @@ public class RouterConfig {
     public boolean isPreResolveFQDN2IP() { return preResolveFQDN2IP; }
     public boolean isMetricsInjection() { return metricsInjection; }
     public String getMetricsName() { return metricsName; }
+    public Map<String, Integer> getPathPrefixMaxConnectionRetries() {
+        return pathPrefixMaxConnectionRetries;
+    }
+
     public int getMaxConnectionRetries() { return maxConnectionRetries; }
 
     public int getMaxQueueSize() { return maxQueueSize; }
