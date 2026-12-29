@@ -9,6 +9,7 @@ import com.networknt.handler.RequestPathValidator;
 import com.networknt.hmac.HmacAttachments;
 import com.networknt.hmac.HmacAuthenticationEvidence;
 import com.networknt.status.Status;
+import com.networknt.utility.PathPolicy;
 import com.networknt.utility.StringUtils;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
@@ -93,14 +94,31 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         if (config.isAnonymousPath(path)) {
             return null;
         }
-        if (config.getPathPrefixAuths() != null) {
-            for (UnifiedPathPrefixAuth policy : config.getPathPrefixAuths()) {
-                if (UnifiedSecurityConfig.matchesPathPrefix(path, policy.getPrefix())) {
-                    return authenticate(exchange, path, policy);
+        UnifiedPathPrefixAuth policy = selectPolicy(config, path);
+        return policy == null ? new Status(MISSING_PATH_PREFIX_AUTH, path) : authenticate(exchange, path, policy);
+    }
+
+    private static UnifiedPathPrefixAuth selectPolicy(UnifiedSecurityConfig config, String path) {
+        if (config.getPathPrefixAuths() == null) return null;
+        String apiKeyPath = PathPolicy.normalizePath(path);
+        boolean earlierPolicy = false;
+        for (UnifiedPathPrefixAuth policy : config.getPathPrefixAuths()) {
+            if (policy.isApikey() && !requiresAuthorization(policy) && policy.getHmacProfile() == null) {
+                if (PathPolicy.matchesPathPrefix(apiKeyPath, PathPolicy.normalizePath(policy.getPrefix()))) {
+                    // An alternate spelling must not select a key in place of an earlier authentication rule.
+                    return earlierPolicy ? null : policy;
                 }
+            } else if (UnifiedSecurityConfig.matchesPathPrefix(path, policy.getPrefix())) {
+                return policy;
+            } else if (PathPolicy.matchesPathPrefix(apiKeyPath, policy.getPrefix())) {
+                earlierPolicy = true;
             }
         }
-        return new Status(MISSING_PATH_PREFIX_AUTH, path);
+        return null;
+    }
+
+    private static boolean requiresAuthorization(UnifiedPathPrefixAuth policy) {
+        return policy.isBasic() || policy.isJwt() || policy.isSjwt() || policy.isSwt();
     }
 
     private Status authenticate(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy) throws Exception {
@@ -114,7 +132,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         }
 
         // Preserve Authorization precedence over API keys on mixed prefixes.
-        if (!policy.isBasic() && !policy.isJwt() && !policy.isSjwt() && !policy.isSwt()) {
+        if (!requiresAuthorization(policy)) {
             if (policy.isApikey()) {
                 return invoke(API_KEY, ApiKeyHandler.class, handler ->
                         handler.handleRequiredApiKey(exchange, path) ? null : new Status(API_KEY_MISMATCH, path));

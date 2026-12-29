@@ -8,6 +8,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.List;
+import java.util.Map;
 
 @SetSystemProperty(key = "light_4j_config_password", value = "light")
 public class ApiKeyConfigTest {
@@ -50,6 +51,49 @@ public class ApiKeyConfigTest {
             try (var input = java.nio.file.Files.newInputStream(root.resolve("config").resolve(file))) {
                 java.util.Map<String, Object> yaml = com.networknt.config.Config.getInstance().getYaml().load(input);
                 Assertions.assertEquals(expected, yaml, file);
+            }
+        }
+    }
+
+    @Test
+    void preservesOrderedKeysWithIdenticalPrefixes() {
+        List<Map<String, Object>> entries = List.of(
+                Map.of("pathPrefix", "/orders//items/", "headerName", "X-First", "apiKey", "one"),
+                Map.of("pathPrefix", "/orders//items/", "headerName", "X-Second", "apiKey", "two"));
+        var rules = ApiKeyConfig.populatePathPrefixAuths(entries);
+        Assertions.assertEquals(List.of("/orders/items/", "/orders/items/"),
+                rules.stream().map(ApiKey::getPathPrefix).toList());
+        Assertions.assertEquals(List.of("X-First", "X-Second"), rules.stream().map(ApiKey::getHeaderName).toList());
+    }
+
+    @Test
+    void programmaticRulesAreValidatedBeforeReplacement() {
+        var local = ApiKeyConfig.load("programmatic-api-key");
+        var first = new ApiKey();
+        first.setPathPrefix("/orders//items");
+        var second = new ApiKey();
+        second.setPathPrefix("/orders/items");
+        var conflicting = List.of(first, second);
+        Assertions.assertThrows(com.networknt.config.ConfigException.class, () -> local.setPathPrefixAuths(conflicting));
+        Assertions.assertEquals("/orders//items", first.getPathPrefix());
+        local.setPathPrefixAuths(List.of(first));
+        Assertions.assertEquals("/orders/items", local.getPathPrefixAuths().getFirst().getPathPrefix());
+    }
+
+    @Test
+    void rejectsAmbiguousPrefixesInListsAndJson() throws Exception {
+        var configs = com.networknt.config.Config.getInstance();
+        var entries = List.of(Map.of("pathPrefix", "/orders/items", "headerName", "X-Key", "apiKey", "one"),
+                Map.of("pathPrefix", "/orders%2Fitems", "headerName", "X-Key", "apiKey", "two"));
+        for (Object input : List.of(entries, configs.getMapper().writeValueAsString(entries))) {
+            configs.putInConfigCache("ambiguous-api-key", Map.of("pathPrefixAuths", input));
+            try {
+                var error = Assertions.assertThrows(com.networknt.config.ConfigException.class,
+                        () -> ApiKeyConfig.load("ambiguous-api-key"));
+                Assertions.assertTrue(error.getMessage().contains("pathPrefixAuths[1].pathPrefix"));
+                Assertions.assertTrue(error.getMessage().contains("pathPrefixAuths[0].pathPrefix"));
+            } finally {
+                configs.clearConfigCache("ambiguous-api-key");
             }
         }
     }

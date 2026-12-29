@@ -101,6 +101,7 @@ public class ApiKeyHandler implements MiddlewareHandler {
         if(logger.isTraceEnabled()) logger.trace("requestPath = {}", requestPath);
         ApiKeyConfig config = ApiKeyConfig.load(configName);
         if (config.getPathPrefixAuths() != null) {
+            String policyPath = PathPolicy.normalizePath(requestPath);
             boolean matched = false;
             boolean protectedPath = false;
             // iterate all the ApiKey entries to find if any of them matches the request path.
@@ -108,8 +109,8 @@ public class ApiKeyHandler implements MiddlewareHandler {
                 String prefix = apiKey.getPathPrefix();
                 // Keep legacy coverage for denial only. Otherwise standalone mode would
                 // pass previously protected sibling paths through without a key.
-                if (prefix != null && requestPath.startsWith(prefix)) protectedPath = true;
-                if (PathPolicy.matchesPathPrefix(requestPath, prefix)) {
+                if (prefix != null && policyPath.startsWith(prefix)) protectedPath = true;
+                if (PathPolicy.matchesPathPrefix(policyPath, prefix)) {
                     // found the matched prefix, validate the apiKey by getting the header and compare.
                     String k = exchange.getRequestHeaders().getFirst(apiKey.getHeaderName());
                     if(config.hashEnabled) {
