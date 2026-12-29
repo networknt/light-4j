@@ -154,8 +154,6 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
         HeaderMap headerMap = exchange.getRequestHeaders();
         String authorization = headerMap.getFirst(Headers.AUTHORIZATION);
 
-        if (logger.isTraceEnabled() && authorization != null && authorization.length() > 10)
-            logger.trace("Authorization header = " + authorization.substring(0, 10));
         // if an empty authorization header or a value length less than 6 ("Basic "), return an error
         if(authorization == null ) {
             Status status = new Status(STATUS_MISSING_AUTH_TOKEN);
@@ -173,9 +171,6 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
             String jwt = JwtVerifier.getTokenFromAuthorization(authorization);
 
             if (jwt != null) {
-
-                if (logger.isTraceEnabled())
-                    logger.trace("parsed jwt from authorization = " + jwt.substring(0, 10));
 
                 try {
 
@@ -274,9 +269,8 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
                         logger.debug("JwtVerifyHandler.handleRequest ends.");
 
                     return null;
-                } catch (InvalidJwtException e) {
-                    // only log it and unauthorized is returned.
-                    logger.error("InvalidJwtException: ", e);
+                } catch (InvalidJwtException _) {
+                    // The parser exception may contain the supplied token.
                     Status status = new Status(STATUS_INVALID_AUTH_TOKEN);
                     if (logger.isTraceEnabled())
                         logger.trace("JwtVerifyHandler.handleRequest ends with an error {}", status);
@@ -319,9 +313,6 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
 
             // get the jwt token from the X-Scope-Token header in this case and allow the verification done with the secondary token.
             returnToken = headerMap.getFirst(HttpStringConstants.SCOPE_TOKEN);
-
-            if (logger.isTraceEnabled() && returnToken != null && returnToken.length() > 10)
-                logger.trace("The replaced authorization from X-Scope-Token header = " + returnToken.substring(0, 10));
         }
         return returnToken;
     }
@@ -363,9 +354,6 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
      */
     protected Status hasValidSecondaryScopes(HttpServerExchange exchange, String scopeJwt, List<String> secondaryScopes, boolean ignoreExpiry, String pathPrefix, String reqPath, List<String> jwkServiceIds, Map<String, Object> auditInfo) {
         if (scopeJwt != null) {
-            if (logger.isTraceEnabled())
-                logger.trace("start verifying scope token = " + scopeJwt.substring(0, 10));
-
             try {
                 JwtClaims scopeClaims = jwtVerifier.verifyJwt(scopeJwt, ignoreExpiry, true, pathPrefix, reqPath, jwkServiceIds);
                 Object scopeClaim = scopeClaims.getClaimValue(Constants.SCOPE_STRING);
@@ -388,8 +376,7 @@ public abstract class AbstractJwtVerifyHandler extends UndertowVerifyHandler imp
                 }
                 auditInfo.put(Constants.SCOPE_CLIENT_ID_STRING, scopeClaims.getStringClaimValue(Constants.CLIENT_ID_STRING));
                 auditInfo.put(Constants.ACCESS_CLAIMS, scopeClaims);
-            } catch (InvalidJwtException e) {
-                logger.error("InvalidJwtException", e);
+            } catch (InvalidJwtException _) {
                 return new Status(STATUS_INVALID_SCOPE_TOKEN);
             } catch (MalformedClaimException e) {
                 logger.error("MalformedClaimException", e);

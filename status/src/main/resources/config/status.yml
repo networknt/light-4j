@@ -648,6 +648,12 @@ ERR10100:
   message: JWT_VERIFIER_UNAVAILABLE
   description: JWT verification is temporarily unavailable.
 
+ERR10101:
+  statusCode: 500
+  code: ERR10101
+  message: AUTHENTICATION_HANDLER_UNAVAILABLE
+  description: A required authentication handler is unavailable.
+
 # 11000-11499 swagger-validator errors
 ERR11000:
   statusCode: 400

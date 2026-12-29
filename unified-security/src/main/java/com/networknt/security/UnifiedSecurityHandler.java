@@ -15,6 +15,7 @@ import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
 import io.undertow.util.Headers;
+import org.jose4j.jwt.consumer.InvalidJwtException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -31,7 +32,6 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
     static final String BEARER_PREFIX = "BEARER";
     static final String BASIC_PREFIX = "BASIC";
     static final String BASIC = "basic";
-    static final String HANDLER_DISABLED = "ERR10065";
     static final String API_KEY_MISMATCH = "ERR10075";
     static final String API_KEY = "apikey";
     static final String JWT = "jwt";
@@ -39,7 +39,7 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
     static final String SJWT = "sjwt";
     static final String MISSING_AUTH_TOKEN = "ERR10002";
     static final String INVALID_AUTHORIZATION_HEADER = "ERR12003";
-    static final String HANDLER_NOT_FOUND = "ERR11200";
+    static final String HANDLER_UNAVAILABLE = "ERR10101";
     static final String MISSING_PATH_PREFIX_AUTH = "ERR10078";
     static final String HMAC_UNAVAILABLE = "ERR10095";
     // make this static variable public so that it can be accessed from the server-info module
@@ -96,16 +96,30 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
             AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
             return null;
         }
+        String scheme = logScheme(exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION));
         PolicySelection selection = selectPolicy(config, path);
         if (selection.ambiguous()) {
             if (logger.isWarnEnabled()) {
-                logger.warn("Rejected request due to conflicting authentication rules (raw match prefix={}, normalized match prefix={})",
-                        logPrefix(selection.raw()), logPrefix(selection.normalized()));
+                logger.warn("Rejected request due to conflicting authentication rules (raw match prefix={}, normalized match prefix={}) scheme={}",
+                        logPrefix(selection.raw()), logPrefix(selection.normalized()), scheme);
             }
             return LightHttpHandler.resolveStatus(RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
         }
         UnifiedPathPrefixAuth policy = selection.policy();
-        return policy == null ? new Status(MISSING_PATH_PREFIX_AUTH, path) : authenticate(exchange, path, policy, security);
+        Status status = policy == null ? new Status(MISSING_PATH_PREFIX_AUTH, path) : authenticate(exchange, path, policy, security);
+        // Scope lookup can forward the exchange before authentication returns.
+        if (status != null) {
+            logger.warn("Unified security rejected request prefix={} scheme={} status={}",
+                    policy == null ? "unmatched" : logPrefix(policy), scheme, status.getStatusCode());
+        }
+        return status;
+    }
+
+    private static String logScheme(String authorization) {
+        if (authorization == null) return "missing";
+        if (authorization.regionMatches(true, 0, "Basic ", 0, 6)) return "Basic";
+        if (authorization.regionMatches(true, 0, "Bearer ", 0, 7)) return "Bearer";
+        return "other";
     }
 
     private static String logPrefix(UnifiedPathPrefixAuth rule) {
@@ -199,19 +213,26 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         return unsupportedAuthorization();
     }
 
+    private static boolean shouldUseJwt(UnifiedPathPrefixAuth policy, String token) {
+        if (!policy.isJwt() && !policy.isSjwt()) return false;
+        return !policy.isSwt() || StringUtils.isJwtToken(token);
+    }
+
     private Status authenticateBearer(HttpServerExchange exchange, String path, UnifiedPathPrefixAuth policy,
                                       SecurityConfig security, String token) throws Exception {
-        if (StringUtils.isJwtToken(token)) {
-            if (!policy.isJwt() && !policy.isSjwt()) {
-                return unsupportedAuthorization();
-            }
+        if (shouldUseJwt(policy, token)) {
             // Scope lookup can forward before handleJwt returns. Preserve claims written afterwards.
             AbstractSwtVerifyHandler.removeSwtCredentials(exchange.getRequestHeaders(), security);
             // Concrete handlers can override isEnabled() and read the inherited config directly.
             JwtVerifier jwtVerifier = AbstractJwtVerifyHandler.currentVerifier();
             if (jwtVerifier == null) return new Status(AbstractJwtVerifyHandler.VERIFIER_UNAVAILABLE);
-            boolean simple = policy.isSjwt() && (!policy.isJwt()
-                    || !jwtVerifier.isScopeInJwt(token, policy.getPrefix()));
+            boolean simple;
+            try {
+                simple = policy.isSjwt() && (!policy.isJwt()
+                        || !jwtVerifier.isScopeInJwt(token, policy.getPrefix()));
+            } catch (InvalidJwtException _) {
+                return new Status(AbstractJwtVerifyHandler.STATUS_INVALID_AUTH_TOKEN);
+            }
             return invoke(simple ? SJWT : JWT, AbstractJwtVerifyHandler.class, handler ->
                     handler.handleJwt(exchange, policy.getPrefix(), path,
                             simple ? policy.getSjwkServiceIds() : policy.getJwkServiceIds()));
@@ -247,17 +268,23 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         Status verify(T handler) throws Exception;
     }
 
+    private static Status handlerUnavailable() {
+        // Older status catalogs map unknown codes to HTTP 400.
+        return new Status(500, HANDLER_UNAVAILABLE, "AUTHENTICATION_HANDLER_UNAVAILABLE",
+                "A required authentication handler is unavailable.");
+    }
+
     private <T extends MiddlewareHandler> Status invoke(String alias, Class<T> type, Verification<T> verification)
             throws Exception {
         HttpHandler handler = Handler.getHandlers().get(alias);
         if (!type.isInstance(handler)) {
             logger.error("Unified security requires {} registered as {}", type.getName(), alias);
-            return new Status(HANDLER_NOT_FOUND, type.getName() + "@" + alias);
+            return handlerUnavailable();
         }
         T verifier = type.cast(handler);
         if (!verifier.isEnabled()) {
             logger.error("Required authentication handler {} is disabled", alias);
-            return new Status(HANDLER_DISABLED, alias);
+            return handlerUnavailable();
         }
         return verification.verify(verifier);
     }

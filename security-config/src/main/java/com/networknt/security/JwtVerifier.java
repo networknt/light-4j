@@ -393,7 +393,6 @@ public class JwtVerifier extends TokenVerifier {
             claims = jwtConsumer.processToClaims(jwt);
             return claims.hasClaim(Constants.SCOPE_STRING) || claims.hasClaim(Constants.SCP_STRING);
         } catch (InvalidJwtException e) {
-            logger.error("MalformedClaimException:", e);
             throw new InvalidJwtException("MalformedClaimException", new ErrorCodeValidator.Error(ErrorCodes.MALFORMED_CLAIM, "Invalid JWT"), e, null);
         }
         // we don't put the claims into the cache as it is not validated. This method is only called in the UnifiedSecurityHandler for pre-flight check.
