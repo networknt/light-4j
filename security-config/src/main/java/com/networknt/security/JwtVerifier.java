@@ -333,7 +333,7 @@ public class JwtVerifier extends TokenVerifier {
         if (claimsKey != null) {
             cacheManager.put(JWT, claimsKey, claims.toJson());
             if(cacheManager.getSize(JWT) > settings.getJwtCacheFullSize()) {
-                logger.warn("JWT cache exceeds the size limit " + settings.getJwtCacheFullSize());
+                logger.warn("JWT cache exceeds the size limit {}", settings.getJwtCacheFullSize());
             }
         }
         return claims;
