@@ -107,10 +107,10 @@ public class UnifiedSecurityHandler implements MiddlewareHandler {
         }
         UnifiedPathPrefixAuth policy = selection.policy();
         Status status = policy == null ? new Status(MISSING_PATH_PREFIX_AUTH, path) : authenticate(exchange, path, policy, security);
-        if (status != null || exchange.getStatusCode() >= 400) {
+        // Scope lookup can forward the exchange before authentication returns.
+        if (status != null) {
             logger.warn("Unified security rejected request prefix={} scheme={} status={}",
-                    policy == null ? "unmatched" : logPrefix(policy), scheme,
-                    status == null ? exchange.getStatusCode() : status.getStatusCode());
+                    policy == null ? "unmatched" : logPrefix(policy), scheme, status.getStatusCode());
         }
         return status;
     }

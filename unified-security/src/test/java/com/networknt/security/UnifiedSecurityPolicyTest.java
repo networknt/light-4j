@@ -1,5 +1,6 @@
 package com.networknt.security;
 
+import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
@@ -446,6 +447,25 @@ class UnifiedSecurityPolicyTest {
         }
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"jwt", "sjwt"})
+    void shortBearerWithTrace(String alias) throws Exception {
+        handlers.put(alias, new AbstractJwtVerifyHandler() {
+            public boolean isEnabled() { return true; }
+            public boolean isSkipAuth(HttpServerExchange exchange) { return false; }
+        });
+        var logger = (Logger) AbstractJwtVerifyHandler.logger;
+        var previous = logger.getLevel();
+        try {
+            logger.setLevel(Level.TRACE);
+            Status result = unified.verifyUnifiedSecurity(request(alias, "Bearer invalid"));
+            assertEquals(401, result.getStatusCode());
+            assertEquals("ERR10000", result.getCode());
+        } finally {
+            logger.setLevel(previous);
+        }
+    }
+
     @Test
     void malformedJwtCannotSelectEitherVerifier() throws Exception {
         Status status = unified.verifyUnifiedSecurity(request("dual", JWT));
@@ -555,7 +575,28 @@ class UnifiedSecurityPolicyTest {
         checkForwardedHeaders(path, false, true);
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {404, 500})
+    void downstreamErrorIsNotAnAuthenticationRejection(int downstreamStatus) throws Exception {
+        var logger = (Logger) UnifiedSecurityHandler.logger;
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            checkForwardedHeaders("jwt", false, false, downstreamStatus);
+            assertFalse(events.list.stream().anyMatch(event ->
+                    event.getFormattedMessage().contains("Unified security rejected request")));
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
+    }
+
     private void checkForwardedHeaders(String path, boolean camelCaseFirst, boolean sharedNames) throws Exception {
+        checkForwardedHeaders(path, camelCaseFirst, sharedNames, 200);
+    }
+
+    private void checkForwardedHeaders(String path, boolean camelCaseFirst, boolean sharedNames, int downstreamStatus) throws Exception {
         boolean forwardDuringScopeLookup = path.equals("jwt") && !sharedNames;
         var oldJwt = AbstractJwtVerifyHandler.jwtVerifier;
         var oldSwt = AbstractSwtVerifyHandler.swtVerifier;
@@ -617,6 +658,7 @@ class UnifiedSecurityPolicyTest {
             jwt.setNext(next -> {
                 assertNull(next.getRequestHeaders().getFirst("X-Client-Secret"));
                 assertNull(next.getRequestHeaders().getFirst("X-Client-Id"));
+                next.setStatusCode(downstreamStatus);
                 scopeCalls.incrementAndGet();
             });
             handlers.put("jwt", jwt);
@@ -645,7 +687,8 @@ class UnifiedSecurityPolicyTest {
             });
             unified.handleRequest(exchange);
             assertEquals(forwardDuringScopeLookup ? 1 : 0, scopeCalls.get());
-            assertEquals(1, calls.get());
+            assertEquals(downstreamStatus, exchange.getStatusCode());
+            assertEquals(downstreamStatus >= 400 ? 0 : 1, calls.get());
             assertNull(headers.getFirst("X-Unmapped"));
             assertEquals("keep", headers.getFirst("X-Other"));
             if (List.of("jwt", "sjwt", "swt").contains(path)) {
