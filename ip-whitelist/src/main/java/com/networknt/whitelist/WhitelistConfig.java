@@ -27,6 +27,8 @@ import com.networknt.server.ModuleRegistry;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.xnio.Bits;
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.StreamReadFeature;
 
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -111,7 +113,9 @@ public class WhitelistConfig {
                     segments. A trailing slash matters. /admin/ covers /admin/users but leaves /admin uncovered.
                     Put specific paths first and use / last as a catch-all. Blank prefixes are ignored.
                     Prefixes and request paths use the same separators and ignore path parameters.
-                    Prefixes must be unique after normalization.
+                    Surrounding whitespace is removed from configured prefixes. Each nonblank prefix must start
+                    with / and be unique after trimming and normalization. JSON strings reject repeated keys.
+                    Avoid duplicate YAML keys because the YAML loader may discard earlier rules.
                     When enabled, each nonblank prefix requires a non-empty list of IP rules.
                     While enabled, the whitelist keeps its current policy if a reload rejects an IP list.
                     Disabling the whitelist clears that policy and forwards requests to the next handler.
@@ -232,9 +236,11 @@ public class WhitelistConfig {
                     if(s.startsWith("{")) {
                         // json format
                         try {
-                            paths = JsonMapper.string2Map(s);
-                        } catch (Exception e) {
-                            throw new ConfigException("could not parse the paths with a map of string to string list.");
+                            paths = JsonMapper.objectMapper.readerForMapOf(Object.class)
+                                    .with(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                                    .readValue(s);
+                        } catch (JsonProcessingException e) {
+                            throw new ConfigException("Invalid whitelist paths JSON: " + e.getOriginalMessage());
                         }
                     } else {
                         throw new ConfigException("paths must be a string start with { in json format.");
@@ -249,12 +255,35 @@ public class WhitelistConfig {
         }
     }
 
+    private static boolean isPrefixSpace(char c) {
+        return Character.isWhitespace(c) || Character.isSpaceChar(c);
+    }
+
+    private static String configuredPrefix(String key) {
+        int start = 0;
+        int end = key == null ? 0 : key.length();
+        while (start < end && isPrefixSpace(key.charAt(start))) {
+            start++;
+        }
+        while (end > start && isPrefixSpace(key.charAt(end - 1))) {
+            end--;
+        }
+        if (start == end) {
+            logger.warn("Skipping blank prefix in whitelist paths. Use '/' to match all paths.");
+            return null;
+        }
+        String trimmed = key.substring(start, end);
+        if (!trimmed.startsWith("/")) {
+            throw new ConfigException("Whitelist path '" + key + "' must start with '/'");
+        }
+        return WhitelistHandler.normalizePath(trimmed);
+    }
+
     public void setPaths(Map<String, Object> paths) {
         var prefixes = new HashSet<String>();
         for (Map.Entry<String, Object> entry : paths.entrySet()) {
-            String prefix = WhitelistHandler.normalizePath(entry.getKey());
-            if (prefix == null || prefix.isBlank()) {
-                logger.warn("Skipping blank prefix in whitelist paths. Use '/' to match all paths.");
+            String prefix = configuredPrefix(entry.getKey());
+            if (prefix == null) {
                 continue;
             }
             if (!prefixes.add(prefix)) {
