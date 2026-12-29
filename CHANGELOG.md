@@ -30,7 +30,7 @@
 
 - `PathTemplateMatcher.get()` now accepts paths with or without a leading slash. In `handler.yml`, a duplicate route starting with `/` now logs a startup warning and keeps the first chain. A duplicate without the leading slash still stops startup. See [#2890](https://github.com/networknt/light-4j/pull/2890).
 
-- **Before upgrading**, review IP whitelist path prefixes. Surrounding whitespace is now removed, so a rule such as `" /admin"` can start applying to `/admin` and its descendants. An enabled whitelist rejects nonblank prefixes without a leading `/` and duplicates after trimming and normalization. Blank prefixes still produce a warning and are ignored. The first matching prefix still wins. See [#3018](https://github.com/networknt/light-4j/issues/3018).
+- **Before upgrading**, review IP whitelist path prefixes. Surrounding whitespace, including non-breaking spaces, is now removed, so a rule such as `" /admin"` can start applying to `/admin` and its descendants. An enabled whitelist rejects nonblank prefixes without a leading `/` and duplicates after trimming and normalization. JSON strings reject repeated keys. Check YAML for repeated keys because the loader may keep only the last value. Blank prefixes still produce a warning and are ignored. The first matching prefix still wins. See [#3018](https://github.com/networknt/light-4j/issues/3018).
 
 - **Before upgrading**, check exact, wildcard and CIDR rules in the IP whitelist for IPv4 octets above 255. These values previously could select an unintended address or network. An enabled whitelist now rejects them at startup. A rejected reload keeps the active policy. See [#3022](https://github.com/networknt/light-4j/issues/3022).
 
