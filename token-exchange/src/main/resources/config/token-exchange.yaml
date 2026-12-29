@@ -12,8 +12,8 @@ tokenSchemas: ${token-exchange.tokenSchemas:}
 # Maps client IDs (from Authorization headers) to token schema names.
 # This allows automatic schema selection based on the incoming request's credentials.
 clientMappings: ${token-exchange.clientMappings:}
-# Maps path prefixes to authentication types.
-# This determines how to extract client identity from the Authorization header.
+# The first matching path prefix determines how to extract client identity from the Authorization header.
+# Prefixes match whole path segments. Use / for all paths. A trailing slash is significant.
 pathAuthMappings: ${token-exchange.pathAuthMappings:}
 # Default auth type to use when no path prefix matches.
 defaultAuthType: ${token-exchange.defaultAuthType:}

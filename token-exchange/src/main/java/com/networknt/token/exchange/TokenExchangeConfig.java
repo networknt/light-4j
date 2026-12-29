@@ -8,6 +8,7 @@ import com.networknt.config.schema.*;
 import com.networknt.server.ModuleRegistry;
 import com.networknt.token.exchange.extract.AuthType;
 import com.networknt.token.exchange.schema.TokenSchema;
+import com.networknt.utility.PathPolicy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -107,8 +108,8 @@ public class TokenExchangeConfig {
             configFieldName = PATH_AUTH_MAPPINGS,
             externalizedKeyName = PATH_AUTH_MAPPINGS,
             description = """
-                    Maps path prefixes to authentication types.
-                    This determines how to extract client identity from the Authorization header."""
+                    The first matching path prefix determines how to extract client identity from the Authorization header.
+                    Prefixes match whole path segments. Use / for all paths. A trailing slash is significant."""
     )
     @JsonProperty(PATH_AUTH_MAPPINGS)
     private Map<String, AuthType> pathAuthMappings = new HashMap<>();
@@ -198,7 +199,7 @@ public class TokenExchangeConfig {
 
     /**
      * Resolves the authentication type for a given request path.
-     * Checks path prefixes and returns the auth type for the first matching prefix.
+     * Returns the first configured match on a path segment boundary.
      *
      * @param requestPath the request path
      * @return the resolved AuthType, or defaultAuthType if no prefix matches, or null if no default
@@ -209,7 +210,7 @@ public class TokenExchangeConfig {
         }
 
         for (final var entry : pathAuthMappings.entrySet()) {
-            if (requestPath.startsWith(entry.getKey())) {
+            if (PathPolicy.matchesPathPrefix(requestPath, entry.getKey())) {
                 return entry.getValue();
             }
         }
