@@ -18,6 +18,7 @@ package com.networknt.whitelist;
 
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.utility.PathPolicy;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
@@ -87,7 +88,7 @@ public class WhitelistHandler implements MiddlewareHandler {
 
     IpAcl findIpAcl(String reqPath, WhitelistConfig config) {
         for(Map.Entry<String, IpAcl> entry: config.getPrefixAcl().entrySet()) {
-            if(reqPath.startsWith(entry.getKey())) {
+            if (PathPolicy.matchesPathPrefix(reqPath, entry.getKey())) {
                 return entry.getValue();
             }
         }
