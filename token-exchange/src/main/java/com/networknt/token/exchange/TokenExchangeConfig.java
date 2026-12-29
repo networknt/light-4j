@@ -171,7 +171,9 @@ public class TokenExchangeConfig {
             if (current == null || !current.config().isEnabled()) {
                 throw e;
             }
-            logger.error("Rejected token exchange reload ({}). Keeping the active configuration.", e.getClass().getSimpleName());
+            // Conversion and enum errors can include configuration values.
+            String reason = e instanceof PathPrefixException ? e.getMessage() : e.getClass().getSimpleName();
+            logger.error("Rejected token exchange reload ({}). Keeping the active configuration.", reason);
             cached = new CachedConfig(source, current.config());
             return current.config();
         }
@@ -377,13 +379,22 @@ public class TokenExchangeConfig {
         }
     }
 
-    private static void addPathMapping(Map<String, AuthType> mappings, String prefix, AuthType authType) {
+    private static final class PathPrefixException extends IllegalArgumentException {
+        private PathPrefixException(String message) {
+            super(message.replace('\r', ' ').replace('\n', ' '));
+        }
+    }
+
+    private void addPathMapping(Map<String, AuthType> mappings, String prefix, AuthType authType) {
         String normalized = PathPolicy.normalizePath(prefix);
         if (normalized.isBlank()) {
-            throw new IllegalArgumentException("Empty pathAuthMappings prefix after normalization");
+            if (enabled) {
+                throw new PathPrefixException("Empty pathAuthMappings prefix after normalization");
+            }
+            return;
         }
-        if (mappings.putIfAbsent(normalized, authType) != null) {
-            throw new IllegalArgumentException("Duplicate pathAuthMappings prefix after normalization: " + normalized);
+        if (mappings.putIfAbsent(normalized, authType) != null && enabled) {
+            throw new PathPrefixException("Duplicate pathAuthMappings prefix after normalization: " + normalized);
         }
     }
 
