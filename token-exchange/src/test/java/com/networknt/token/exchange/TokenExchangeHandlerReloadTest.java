@@ -5,6 +5,7 @@ import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import com.networknt.config.Config;
+import com.networknt.status.Status;
 import com.networknt.token.exchange.handler.TokenExchangeHandler;
 import com.sun.net.httpserver.HttpServer;
 import io.undertow.Undertow;
@@ -85,6 +86,39 @@ class TokenExchangeHandlerReloadTest {
 
     @Test
     void providerFailureAfterReloadStopsTheChain() throws Exception {
+        assertProviderFailure("TOKEN_EXCHANGE_FAILED", "Token exchange failed with provider HTTP 503.", "ERROR");
+    }
+
+    @Test
+    void providerFailureWithLegacyStatusCatalog() throws Exception {
+        var catalog = Status.getConfig();
+        var saved = catalog.remove("ERR11648");
+        try {
+            assertProviderFailure("TOKEN_EXCHANGE_FAILED", "Token exchange failed with provider HTTP 503.", "ERROR");
+        } finally {
+            if (saved != null) {
+                catalog.put("ERR11648", saved);
+            }
+        }
+    }
+
+    @Test
+    void providerFailurePreservesCatalogTextWithoutStatusCode() throws Exception {
+        var catalog = Status.getConfig();
+        var saved = catalog.put("ERR11648", Map.of("message", "CUSTOM_FAILURE",
+                "description", "Custom %s", "severity", "WARN"));
+        try {
+            assertProviderFailure("CUSTOM_FAILURE", "Custom with provider HTTP 503", "WARN");
+        } finally {
+            if (saved == null) {
+                catalog.remove("ERR11648");
+            } else {
+                catalog.put("ERR11648", saved);
+            }
+        }
+    }
+
+    private void assertProviderFailure(String message, String description, String severity) throws Exception {
         assertEquals("initial", exchange("first"));
         var calls = new AtomicInteger();
         var provider = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -105,12 +139,65 @@ class TokenExchangeHandlerReloadTest {
             assertEquals(1, calls.get());
             assertEquals(401, response.statusCode());
             assertTrue(response.body().contains("ERR11648"), response.body());
-            assertTrue(response.body().contains("TOKEN_EXCHANGE_FAILED"), response.body());
-            assertTrue(response.body().contains("HTTP 503"), response.body());
+            assertTrue(response.body().contains(message), response.body());
+            assertTrue(response.body().contains(description), response.body());
+            assertTrue(response.body().contains(severity), response.body());
             assertEquals(1, forwarded.get(), "Only the request before reload should reach the next handler");
         } finally {
             provider.stop(0);
         }
+    }
+
+    @Test
+    void reloadCanDisableExchangeWithConflictingPrefixes() throws Exception {
+        assertEquals("initial", exchange("first"));
+        var paths = Map.of("/first", "BASIC", "//first", "JWT_BEARER");
+        cache.putInConfigCache(NAME, Map.of("enabled", false, "pathAuthMappings", paths));
+        assertEquals("unchanged", exchange("first"));
+        cache.putInConfigCache(NAME, Map.of("enabled", true, "pathAuthMappings", paths));
+        assertThrows(IllegalArgumentException.class, () -> TokenExchangeConfig.load());
+    }
+
+    @Test
+    void rejectedReloadLogsOnlySafePrefixDetails() {
+        TokenExchangeConfig.load();
+        var logger = (Logger) LoggerFactory.getLogger(TokenExchangeConfig.class);
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            var paths = Map.of("/first", "BASIC", "//first", "JWT_BEARER");
+            cache.putInConfigCache(NAME, Map.of("enabled", true, "pathAuthMappings", paths));
+            TokenExchangeConfig.load();
+            TokenExchangeConfig.load();
+            cache.putInConfigCache(NAME, Map.of("enabled", true, "defaultAuthType", "PRIVATE_VALUE"));
+            TokenExchangeConfig.load();
+
+            var messages = events.list.stream().map(ILoggingEvent::getFormattedMessage)
+                    .filter(message -> message.contains("Rejected token exchange reload")).toList();
+            assertEquals(2, messages.size());
+            assertTrue(messages.getFirst().contains("Duplicate pathAuthMappings prefix after normalization: /first"));
+            assertTrue(messages.getLast().contains("IllegalArgumentException"));
+            assertTrue(events.list.stream().noneMatch(event -> event.getFormattedMessage().contains("PRIVATE_VALUE")));
+        } finally {
+            logger.detachAppender(events);
+            events.stop();
+        }
+    }
+
+    @Test
+    void duplicateNormalizedPrefixesKeepActiveConfigurationOnReload() throws Exception {
+        assertEquals("initial", exchange("first"));
+        reload(Map.of("/first", "BASIC", "//first", "JWT_BEARER"), Map.of("first", "one"), Map.of("one", schema("bad")));
+        assertEquals("initial", exchange("first"));
+    }
+
+    @Test
+    void pathParametersAreRemovedOnlyForPolicyLookup() throws Exception {
+        reload(Map.of("/files/private", "BASIC"), Map.of("first", "one"), Map.of("one", schema("!ref(request.path)")));
+        String path = "/files%3Bv=1%2Fprivate/x";
+        // Undertow decodes the semicolon in getRequestPath() but leaves the encoded slash.
+        assertEquals("/files;v=1%2Fprivate/x", sendPath(path, basic("first")).body());
     }
 
     @Test
@@ -152,6 +239,16 @@ class TokenExchangeHandlerReloadTest {
             }
         }
         assertEquals(0, forwarded.get(), "A rejected request must not reach the next handler");
+    }
+
+    @Test
+    void encodedSeparatorsUseTheSameAuthMapping() throws Exception {
+        reload(Map.of("/payments/api", "BASIC"), Map.of("first", "one"), Map.of("one", schema("!ref(request.path)")));
+        for (String path : List.of("/payments%2Fapi/x", "/payments%5Capi/x", "/payments%2f/api/x", "/payments%5capi/x")) {
+            var response = sendPath(path, basic("first"));
+            assertEquals(200, response.statusCode());
+            assertEquals(path, response.body());
+        }
     }
 
     @Test

@@ -169,7 +169,9 @@ public class TokenExchangeConfig {
             if (current == null || !current.config().isEnabled()) {
                 throw e;
             }
-            logger.error("Rejected token exchange reload ({}). Keeping the active configuration.", e.getClass().getSimpleName());
+            // Conversion and enum errors can include configuration values.
+            String reason = e instanceof PathPrefixException ? e.getMessage() : e.getClass().getSimpleName();
+            logger.error("Rejected token exchange reload ({}). Keeping the active configuration.", reason);
             cached = new CachedConfig(source, current.config());
             return current.config();
         }
@@ -231,8 +233,9 @@ public class TokenExchangeConfig {
             return defaultAuthType;
         }
 
+        String policyPath = PathPolicy.normalizePath(requestPath);
         for (final var entry : pathAuthMappings.entrySet()) {
-            if (PathPolicy.matchesPathPrefix(requestPath, entry.getKey())) {
+            if (PathPolicy.matchesPathPrefix(policyPath, entry.getKey())) {
                 return entry.getValue();
             }
         }
@@ -365,12 +368,31 @@ public class TokenExchangeConfig {
                 }
                 final var authType = parseAuthType(entry.getValue());
                 if (authType != null) {
-                    pathMappings.put(prefix, authType);
+                    addPathMapping(pathMappings, prefix, authType);
                 } else if (entry.getValue() instanceof String) {
                     logger.warn("Skipping blank auth type for path {}", prefix);
                 }
             }
             setPathAuthMappings(pathMappings);
+        }
+    }
+
+    private static final class PathPrefixException extends IllegalArgumentException {
+        private PathPrefixException(String message) {
+            super(message.replace('\r', ' ').replace('\n', ' '));
+        }
+    }
+
+    private void addPathMapping(Map<String, AuthType> mappings, String prefix, AuthType authType) {
+        String normalized = PathPolicy.normalizePath(prefix);
+        if (normalized.isBlank()) {
+            if (enabled) {
+                throw new PathPrefixException("Empty pathAuthMappings prefix after normalization");
+            }
+            return;
+        }
+        if (mappings.putIfAbsent(normalized, authType) != null && enabled) {
+            throw new PathPrefixException("Duplicate pathAuthMappings prefix after normalization: " + normalized);
         }
     }
 
