@@ -449,65 +449,83 @@ public class DefaultConfigLoader implements IConfigLoader{
         }
     }
 
-    private Object processNestedString(String str) {
-        String[] strArray = str.split("\n");
-        int level = getLeadingSpaces(strArray[1]);
-        boolean isList = strArray[1].stripLeading().charAt(0) == '-';
-        boolean isSameLevel = true;
-        StringBuilder temp = new StringBuilder();
-        if (isList) {
-           List<Object> resList = new ArrayList<>();
-           for(int i=1; i< strArray.length; i++) {
-               if(getLeadingSpaces(strArray[i])==level) {
-                   if(!isSameLevel) {
-                       resList.add(processNestedString(temp.toString()));
-                       temp = new StringBuilder();
-                       isSameLevel = true;
-                   }
-                   if(strArray[i].length()==3) {
-                       isSameLevel = false;
-                   } else if (strArray[i].contains(":")) {
-                       isSameLevel = false;
-                       temp.append("\n").append(strArray[i].replaceFirst("-", " "));
-                   } else {
-                       resList.add(strArray[i].substring(level+2));
-                   }
-               } else {
-                   isSameLevel = false;
-                   temp.append("\n").append(strArray[i]);
-               }
-           }
-           if(temp.length()!=0) {
-               resList.add(processNestedString(temp.toString()));
-           }
-           return resList;
-        } else {
-            Map<String, Object> resMap = new LinkedHashMap<>();
-            String lastKey = "";
-            for(int i=1; i< strArray.length; i++) {
-                if(getLeadingSpaces(strArray[i])==level) {
-                    String[] keyValue = strArray[i].split(":");
-                    String key = keyValue[0].stripLeading();
-                    if(!isSameLevel) {
-                        resMap.put(lastKey, processNestedString(temp.toString()));
-                        temp = new StringBuilder();
-                        isSameLevel = true;
-                    }
-                    if(keyValue.length==2) {
-                        resMap.put(key, keyValue[1].stripLeading());
-                    } else {
-                        lastKey = key;
-                    }
-                } else {
-                    isSameLevel = false;
-                    temp.append("\n").append(strArray[i]);
+    // A YAML mapping separator is followed by whitespace or the end of the line.
+    // Keep compact key:value entries in known maps, but treat e.g. "- host:port" as a scalar.
+    private static int mappingSeparator(String line, boolean allowCompact) {
+        int depth = 0;
+        int firstColon = -1;
+        for (int i = 0; i < line.length(); i++) {
+            char ch = line.charAt(i);
+            if (line.startsWith("${", i)) {
+                depth++;
+            } else if (ch == '}' && depth > 0) {
+                depth--;
+            } else if (ch == ':' && depth == 0) {
+                if (i + 1 == line.length() || Character.isWhitespace(line.charAt(i + 1))) {
+                    return i;
+                }
+                if (firstColon < 0) {
+                    firstColon = i;
                 }
             }
-            if(temp.length()!=0) {
-                resMap.put(lastKey, processNestedString(temp.toString()));
-            }
-            return resMap;
         }
+        return allowCompact ? firstColon : -1;
+    }
+
+    private boolean isListItemAtLevel(String line, int level) {
+        return getLeadingSpaces(line) == level && line.charAt(level) == '-'
+                && (line.length() == level + 1 || Character.isWhitespace(line.charAt(level + 1)));
+    }
+
+    private Object processNestedString(String str) {
+        String[] lines = str.lines().filter(line -> !line.isBlank()).toArray(String[]::new);
+        if (lines.length == 0) {
+            return "";
+        }
+        int level = getLeadingSpaces(lines[0]);
+        boolean isList = lines[0].stripLeading().startsWith("-");
+        List<Object> items = new ArrayList<>();
+        Map<String, Object> entries = new LinkedHashMap<>();
+        for (int i = 0; i < lines.length; ) {
+            String line = lines[i++];
+            String entry = line.stripLeading();
+            int separator = isList ? -1 : mappingSeparator(entry, true);
+            // YAML allows a sequence to start at the same indentation as its parent key.
+            boolean sameIndentList = separator >= 0 && entry.substring(separator + 1).isBlank()
+                    && i < lines.length && isListItemAtLevel(lines[i], level);
+            // Collect the entire entry before deciding whether a compact list item is a map.
+            StringBuilder children = new StringBuilder();
+            while (i < lines.length && (getLeadingSpaces(lines[i]) > level
+                    || (sameIndentList && isListItemAtLevel(lines[i], level)))) {
+                children.append("\n").append(lines[i++]);
+            }
+            if (isList) {
+                String item = entry.substring(1).stripLeading();
+                if (item.isEmpty()) {
+                    items.add(processNestedString(children.toString()));
+                } else if (mappingSeparator(item, !children.isEmpty()) >= 0) {
+                    items.add(processNestedString(line.replaceFirst("-", " ") + children));
+                } else {
+                    items.add(item);
+                    if (!children.isEmpty()) {
+                        logger.warn("Ignoring indented lines after a scalar Config Server list item");
+                    }
+                }
+            } else {
+                if (separator < 0) {
+                    logger.warn("Skipping nested Config Server entry without a mapping separator");
+                    continue;
+                }
+                String key = entry.substring(0, separator);
+                String value = entry.substring(separator + 1).stripLeading();
+                if (!value.isEmpty() && !children.isEmpty()) {
+                    logger.warn("Ignoring indented lines after a scalar Config Server map value");
+                }
+                entries.put(key, value.isEmpty() && !children.isEmpty()
+                        ? processNestedString(children.toString()) : value);
+            }
+        }
+        return isList ? items : entries;
     }
 
     private int getLeadingSpaces(String s) {
