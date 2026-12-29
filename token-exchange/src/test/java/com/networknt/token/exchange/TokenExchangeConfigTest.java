@@ -62,6 +62,43 @@ class TokenExchangeConfigTest {
     }
 
     @Test
+    void matchesWholePathSegments() {
+        var paths = new LinkedHashMap<String, String>();
+        paths.put("/pay", "basic");
+        paths.put("/payments", "jwt_bearer");
+        var config = load(Map.of("pathAuthMappings", paths));
+
+        assertEquals(AuthType.BASIC, config.resolveAuthTypeFromPath("/pay"));
+        assertEquals(AuthType.BASIC, config.resolveAuthTypeFromPath("/pay/x"));
+        assertEquals(AuthType.JWT_BEARER, config.resolveAuthTypeFromPath("/payments"));
+        assertEquals(AuthType.JWT_BEARER, config.resolveAuthTypeFromPath("/payments/x"));
+        assertNull(config.resolveAuthTypeFromPath("/pay-later"));
+    }
+
+    @Test
+    void preservesTrailingSlashAndRootMappings() {
+        var paths = new LinkedHashMap<String, String>();
+        paths.put("/pay/", "basic");
+        paths.put("/", "jwt_bearer");
+        var config = load(Map.of("pathAuthMappings", paths));
+
+        assertEquals(AuthType.BASIC, config.resolveAuthTypeFromPath("/pay/"));
+        assertEquals(AuthType.BASIC, config.resolveAuthTypeFromPath("/pay/x"));
+        assertEquals(AuthType.JWT_BEARER, config.resolveAuthTypeFromPath("/pay"));
+        assertEquals(AuthType.JWT_BEARER, config.resolveAuthTypeFromPath("/"));
+        assertEquals(AuthType.JWT_BEARER, config.resolveAuthTypeFromPath("/other"));
+    }
+
+    @Test
+    void usesDefaultWhenNoSegmentMatches() {
+        var config = load(Map.of("pathAuthMappings", Map.of("/pay", "basic"),
+                "defaultAuthType", "jwt_bearer"));
+        assertEquals(AuthType.JWT_BEARER, config.resolveAuthTypeFromPath("/payments"));
+        assertEquals(AuthType.JWT_BEARER, config.resolveAuthTypeFromPath("/other"));
+        assertEquals(AuthType.JWT_BEARER, config.resolveAuthTypeFromPath(null));
+    }
+
+    @Test
     void firstConfiguredPrefixWins() {
         var paths = new LinkedHashMap<String, String>();
         paths.put("/payments/internal", "jwt_bearer");
@@ -79,6 +116,12 @@ class TokenExchangeConfigTest {
     @Test
     void acceptsEmptyDefault() {
         assertNull(load(Map.of("defaultAuthType", "")).getDefaultAuthType());
+    }
+
+    @Test
+    void skipsBlankPrefixesWhenLoadingMappings() {
+        var config = load(Map.of("pathAuthMappings", Map.of("", "basic", "  ", "basic", "/", "jwt_bearer")));
+        assertEquals(Map.of("/", AuthType.JWT_BEARER), config.getPathAuthMappings());
     }
 
     @Test
