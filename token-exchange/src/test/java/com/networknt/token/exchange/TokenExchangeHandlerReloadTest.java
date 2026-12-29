@@ -22,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class TokenExchangeHandlerReloadTest {
     private static final String NAME = TokenExchangeConfig.CONFIG_NAME;
@@ -130,6 +131,36 @@ class TokenExchangeHandlerReloadTest {
         assertThrows(IllegalArgumentException.class, () -> TokenExchangeConfig.load());
     }
 
+    @Test
+    void rejectsDotSegmentsBeforeResolvingTheAuthType() throws Exception {
+        reload(Map.of("/pay", "BASIC", "/payments", "JWT_BEARER"), Map.of("first", "one"), Map.of("one", schema("initial")));
+        for (String path : new String[] { "/pay/../payments/x", "/pay/./x", "/pay/%2e%2e/payments/x", "/pay/..%2fpayments/x", "/pay/..;a=b/payments/x" }) {
+            for (String authorization : new String[] { "Bearer original", null }) {
+                var response = sendPath(path, authorization);
+                assertEquals(400, response.statusCode(), path);
+                assertTrue(response.body().contains("ERR10099"), path);
+            }
+        }
+        assertEquals(0, forwarded.get(), "A rejected request must not reach the next handler");
+    }
+
+    @Test
+    void acceptsDotsInsideSegmentNames() throws Exception {
+        reload(Map.of("/", "BASIC"), Map.of("first", "one"), Map.of("one", schema("initial")));
+        for (String path : new String[] { "/.well-known", "/file.txt", "/pay/..x" }) {
+            var response = sendPath(path, basic("first"));
+            assertEquals(200, response.statusCode(), path);
+            assertEquals("initial", response.body(), path);
+        }
+    }
+
+    @Test
+    void disabledHandlerForwardsDotSegments() throws Exception {
+        cache.putInConfigCache(NAME, Map.of("enabled", false));
+        assertEquals(200, sendPath("/pay/../payments/x", "Bearer original").statusCode());
+        assertEquals(1, forwarded.get());
+    }
+
     private void reload(Map<String, String> paths, Map<String, String> clients, Map<String, Object> schemas) {
         cache.putInConfigCache(NAME, Map.of("enabled", true, "pathAuthMappings", paths,
                 "clientMappings", clients, "tokenSchemas", schemas));
@@ -148,11 +179,21 @@ class TokenExchangeHandlerReloadTest {
     }
 
     private HttpResponse<String> send(String clientId) throws Exception {
-        String credentials = Base64.getEncoder().encodeToString((clientId + ":test").getBytes(StandardCharsets.UTF_8));
-        var request = HttpRequest.newBuilder(base.resolve("/" + clientId))
-                .header("Authorization", "Basic " + credentials).timeout(Duration.ofSeconds(10)).build();
+        return sendPath("/" + clientId, basic(clientId));
+    }
+
+    private static String basic(String clientId) {
+        return "Basic " + Base64.getEncoder().encodeToString((clientId + ":test").getBytes(StandardCharsets.UTF_8));
+    }
+
+    private HttpResponse<String> sendPath(String path, String authorization) throws Exception {
+        // URI.resolve would normalize dot segments before the request is sent.
+        var request = HttpRequest.newBuilder(URI.create(base + path)).timeout(Duration.ofSeconds(10));
+        if (authorization != null) {
+            request.header("Authorization", authorization);
+        }
         try (var client = HttpClient.newHttpClient()) {
-            return client.send(request, HttpResponse.BodyHandlers.ofString());
+            return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         }
     }
 }

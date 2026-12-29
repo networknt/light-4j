@@ -26,6 +26,7 @@ import io.undertow.server.HttpServerExchange;
 import io.undertow.util.Headers;
 import com.networknt.handler.Handler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.handler.RequestPathValidator;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
 import org.slf4j.Logger;
@@ -91,6 +92,11 @@ public class TokenExchangeHandler implements MiddlewareHandler {
         TokenExchangeConfig config = current.config();
 
         if (config.isEnabled()) {
+            if (RequestPathValidator.hasDotSegment(exchange)) {
+                setExchangeStatus(exchange, RequestPathValidator.AMBIGUOUS_REQUEST_PATH);
+                exchange.endExchange();
+                return;
+            }
             String authHeader = exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION);
             if (authHeader != null && !authHeader.isEmpty()) {
                 try {
