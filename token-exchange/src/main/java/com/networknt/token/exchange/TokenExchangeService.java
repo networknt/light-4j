@@ -163,8 +163,7 @@ public class TokenExchangeService {
         final var response = this.httpClientFactory.send(client, request);
 
         if (response.statusCode() < 200 || response.statusCode() > 299) {
-            LOG.error("Token request returned status code: {}", response.statusCode());
-            return;
+            throw new IllegalStateException("Token provider returned HTTP " + response.statusCode());
         }
 
         // Write response data to shared variables

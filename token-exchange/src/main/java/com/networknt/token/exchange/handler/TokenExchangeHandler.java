@@ -42,7 +42,7 @@ import java.util.Map;
  * This handler uses the {@link TokenExchangeService} to perform token
  * transformation based on the configured token schemas and client mappings.
  * <p>
- * Configuration is loaded from token-transformer.yml which supports:
+ * Configuration is loaded from token-exchange.yml which supports:
  * <ul>
  *   <li>Multiple token schemas for different clients/scenarios</li>
  *   <li>Client ID to schema mappings for automatic schema selection</li>
@@ -56,24 +56,39 @@ public class TokenExchangeHandler implements MiddlewareHandler {
     private static final Logger logger = LoggerFactory.getLogger(TokenExchangeHandler.class);
     private static final String STATUS_TOKEN_EXCHANGE_FAILED = "ERR10001";
 
-    // Only store the config name, not the config itself (Config Stateless pattern)
-    private final String configName = TokenExchangeConfig.CONFIG_NAME;
-
     private volatile HttpHandler next;
-    private final TokenExchangeService tokenService;
+    private volatile Snapshot snapshot;
+
+    private record Snapshot(TokenExchangeConfig config, TokenExchangeService service) {
+        Snapshot(TokenExchangeConfig config) {
+            this(config, new TokenExchangeService(config));
+        }
+    }
 
     public TokenExchangeHandler() {
-        // Load once during construction to ensure config is valid
-        TokenExchangeConfig.load(configName);
-        this.tokenService = new TokenExchangeService();
+        snapshot = new Snapshot(TokenExchangeConfig.load());
         logger.info("TokenExchangeHandler is loaded.");
+    }
+
+    private Snapshot currentSnapshot() {
+        Snapshot current = snapshot;
+        if (current.config() == TokenExchangeConfig.load()) {
+            return current;
+        }
+        synchronized (this) {
+            // Recheck after acquiring the lock so an older request cannot restore a stale service.
+            TokenExchangeConfig config = TokenExchangeConfig.load();
+            if (snapshot.config() != config) {
+                snapshot = new Snapshot(config);
+            }
+            return snapshot;
+        }
     }
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
-        // Load config from cache on each request - if config is reloaded,
-        // the next request will automatically use the new config
-        TokenExchangeConfig config = TokenExchangeConfig.load(configName);
+        Snapshot current = currentSnapshot();
+        TokenExchangeConfig config = current.config();
 
         if (config.isEnabled()) {
             String authHeader = exchange.getRequestHeaders().getFirst(Headers.AUTHORIZATION);
@@ -83,7 +98,7 @@ public class TokenExchangeHandler implements MiddlewareHandler {
                     RequestContext.Parser requestParser = new ClientIdBasedRequestParser(exchange, config);
 
                     // Use the TokenExchangeService to transform the token
-                    this.tokenService.transform(requestParser);
+                    current.service().transform(requestParser);
 
                     logger.debug("Token exchange successful.");
                 } catch (InterruptedException e) {
@@ -187,6 +202,6 @@ public class TokenExchangeHandler implements MiddlewareHandler {
 
     @Override
     public boolean isEnabled() {
-        return TokenExchangeConfig.load(configName).isEnabled();
+        return TokenExchangeConfig.load().isEnabled();
     }
 }
