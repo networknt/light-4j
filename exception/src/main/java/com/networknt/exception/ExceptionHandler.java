@@ -17,7 +17,9 @@
 package com.networknt.exception;
 
 import com.networknt.handler.Handler;
+import com.networknt.handler.LightHttpHandler;
 import com.networknt.handler.MiddlewareHandler;
+import com.networknt.status.Status;
 import io.undertow.Handlers;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
@@ -94,20 +96,14 @@ public class ExceptionHandler implements MiddlewareHandler {
                     // check if it is FrameworkException which is subclass of RuntimeException.
                     if(e instanceof FrameworkException) {
                         FrameworkException fe = (FrameworkException)e;
-                        exchange.setStatusCode(fe.getStatus().getStatusCode());
-                        exchange.getResponseHeaders().put(Headers.CONTENT_TYPE, "application/json");
-                        exchange.getResponseSender().send(fe.getStatus().toString());
-                        logger.error(fe.getStatus().toString(), e);
+                        sendExceptionStatus(exchange, fe.getStatus(), e);
                     } else {
                         setExchangeStatus(exchange, STATUS_RUNTIME_EXCEPTION);
                     }
                 } else {
                     if(e instanceof ApiException) {
                         ApiException ae = (ApiException)e;
-                        exchange.setStatusCode(ae.getStatus().getStatusCode());
-                        exchange.getResponseHeaders().put(Headers.CONTENT_TYPE, "application/json");
-                        exchange.getResponseSender().send(ae.getStatus().toString());
-                        logger.error(ae.getStatus().toString(), e);
+                        sendExceptionStatus(exchange, ae.getStatus(), e);
                     } else if(e instanceof ClientException){
                         ClientException ce = (ClientException)e;
                         if(ce.getStatus().getStatusCode() == 0){
@@ -129,6 +125,15 @@ public class ExceptionHandler implements MiddlewareHandler {
             //logger.debug("Clear MDC");
             MDC.clear();
         }
+    }
+
+    private static void sendExceptionStatus(HttpServerExchange exchange, Status original, Throwable cause) {
+        Status status = LightHttpHandler.withFallback(original);
+        exchange.setStatusCode(status.getStatusCode());
+        exchange.getResponseHeaders().put(Headers.CONTENT_TYPE, "application/json");
+        String body = status.toString();
+        exchange.getResponseSender().send(body);
+        logger.error(body, cause);
     }
 
     @Override

@@ -8,6 +8,10 @@
 
 ### Fixed
 
+- **Before upgrading custom error responses**, check any `Status` subclass returned by a `StatusWrapper` or handler. `LightHttpHandler` now passes raw descriptions to `toStringConditionally()`. Overrides that build JSON must serialize all string values with a JSON encoder. Directly inserting raw text can produce invalid JSON or let request data add fields. Remove any manual escaping before passing descriptions to the built-in `Status` serializer to avoid double escaping.
+
+- Missing HTTP status codes now fall back to `ERR10042` (HTTP 400 by default). `LightHttpHandler` passes explicit `Status` objects to custom wrappers before applying the fallback. String overloads resolve missing codes before dispatch as before. Explicit HTTP statuses are preserved even without a description. **Before upgrading**, copy the following entries from the bundled `status.yml` into custom catalogs to preserve the intended responses. Include `ERR10093` (401, webhook authentication), `ERR10094` (415, webhook encoding), `ERR10095` (503, HMAC unavailable), `ERR10097` (500, request body changed), `ERR10098` (403, path denied), `ERR10099` (ambiguous path), and `ERR10100` (503, JWT verifier unavailable). Use `ERR10042` to customize the fallback. See [#2985](https://github.com/networknt/light-4j/issues/2985).
+
 - Config injection now resolves placeholders in both the key and the value of the same map entry across all modules. Previously, renaming the key left the value as literal placeholder text. (#2969)
 
 - Bootstrap configuration and decryptor password lookups use locale-independent uppercase names. See [#2970](https://github.com/networknt/light-4j/issues/2970).

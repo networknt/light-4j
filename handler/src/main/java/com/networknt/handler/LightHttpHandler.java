@@ -74,25 +74,47 @@ public interface LightHttpHandler extends HttpHandler {
      * @param args     Arguments for formatting the error description.
      */
     default void setExchangeStatus(HttpServerExchange exchange, String code, Map<String, Object> metadata, final Object... args) {
-        var status = new Status(code, args);
-
-        // There is no entry in status.yml for this particular error code.
-        if (status.getStatusCode() == 0)
-            status = new Status(ERROR_NOT_DEFINED, code);
-
+        var status = resolveStatus(code, args);
         status.setMetadata(metadata);
         setExchangeStatus(exchange, status);
     }
 
     /** Resolve a status without sending it, using the same fallback as the string-based status writer. */
     static Status resolveStatus(String code, Object... args) {
-        var status = new Status(code, args);
-        return status.getStatusCode() == 0 ? new Status(ERROR_NOT_DEFINED, code) : status;
+        return withFallback(new Status(code, args));
+    }
+
+    /** Resolve a missing HTTP status after custom mapping, preserving supplied error details. */
+    static Status withFallback(Status status) {
+        return withFallback(status, true);
+    }
+
+    private static Status withFallback(Status status, boolean logError) {
+        if (status.getStatusCode() != 0) return status;
+
+        var fallback = new Status(ERROR_NOT_DEFINED, status.getCode());
+        if (fallback.getStatusCode() == 0) {
+            // A custom catalog may also omit ERR10042 itself.
+            fallback = new Status(400, ERROR_NOT_DEFINED, "ERROR_NOT_DEFINED",
+                    "Error code " + status.getCode() + " is not defined in status.yml file");
+        }
+        if (status.getMessage() != null && !status.getMessage().isEmpty()) fallback.setMessage(status.getMessage());
+        if (status.getDescription() != null && !status.getDescription().isEmpty()) {
+            // The supplied description replaces the only mention of the original code.
+            if (logError && logger.isWarnEnabled()) {
+                String code = String.valueOf(status.getCode()).replace('\r', ' ').replace('\n', ' ');
+                logger.warn("Missing HTTP status for code {}, using {}", code, ERROR_NOT_DEFINED);
+            }
+            fallback.setDescription(status.getDescription());
+        }
+        if (status.getSeverity() != null) fallback.setSeverity(status.getSeverity());
+        fallback.setMetadata(status.getMetadata());
+        return fallback;
     }
 
     /** Sends a standard error response with caller-controlled error logging. */
     default void setExchangeStatus(HttpServerExchange exchange, boolean logError, String code, Object... args) {
-        writeExchangeStatus(exchange, resolveStatus(code, args), logError);
+        writeExchangeStatus(exchange, withFallback(new Status(code, args), logError), logError);
     }
 
     /**
@@ -117,10 +139,9 @@ public interface LightHttpHandler extends HttpHandler {
             statusWrapper = null;
         }
 
-        status = statusWrapper == null ? status : statusWrapper.wrap(status, ex);
+        status = withFallback(statusWrapper == null ? status : statusWrapper.wrap(status, ex), logError);
         ex.setStatusCode(status.getStatusCode());
         ex.getResponseHeaders().put(Headers.CONTENT_TYPE, ContentType.APPLICATION_JSON.value());
-        status.setDescription(status.getDescription().replaceAll("\\\\", "\\\\\\\\").replaceAll("\"", "\\\\\""));
 
         var elements = Thread.currentThread().getStackTrace();
 
