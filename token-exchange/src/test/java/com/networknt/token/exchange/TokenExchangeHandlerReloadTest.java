@@ -1,5 +1,9 @@
 package com.networknt.token.exchange;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.networknt.config.Config;
 import com.networknt.token.exchange.handler.TokenExchangeHandler;
 import com.sun.net.httpserver.HttpServer;
@@ -8,6 +12,7 @@ import io.undertow.util.HttpString;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -99,6 +104,9 @@ class TokenExchangeHandlerReloadTest {
             var response = send("first");
             assertEquals(1, calls.get());
             assertEquals(401, response.statusCode());
+            assertTrue(response.body().contains("ERR11648"), response.body());
+            assertTrue(response.body().contains("TOKEN_EXCHANGE_FAILED"), response.body());
+            assertTrue(response.body().contains("HTTP 503"), response.body());
             assertEquals(1, forwarded.get(), "Only the request before reload should reach the next handler");
         } finally {
             provider.stop(0);
@@ -144,6 +152,40 @@ class TokenExchangeHandlerReloadTest {
             }
         }
         assertEquals(0, forwarded.get(), "A rejected request must not reach the next handler");
+    }
+
+    @Test
+    void repeatedSlashesUseTheSameAuthMapping() throws Exception {
+        reload(Map.of("/payments/api", "BASIC"), Map.of("first", "one"), Map.of("one", schema("!ref(request.path)")));
+        for (String path : List.of("//payments/api/x", "/payments///api/x")) {
+            var response = sendPath(path, basic("first"));
+            assertEquals(200, response.statusCode());
+            assertEquals(path, response.body());
+        }
+    }
+
+    @Test
+    void onlyCompletedExchangesLogSuccess() throws Exception {
+        var logger = (Logger) LoggerFactory.getLogger("com.networknt.token.exchange");
+        var previous = logger.getLevel();
+        var events = new ListAppender<ILoggingEvent>();
+        events.start();
+        logger.addAppender(events);
+        logger.setLevel(Level.DEBUG);
+        try {
+            assertEquals("unchanged", exchange("unknown"));
+            assertEquals("unchanged", sendPath("/first", "Bearer original").body());
+            assertEquals("unchanged", sendPath("/first", basic("unmapped")).body());
+            assertTrue(events.list.stream()
+                    .noneMatch(event -> "Token exchange successful.".equals(event.getFormattedMessage())));
+            assertEquals("initial", exchange("first"));
+            assertEquals(1, events.list.stream()
+                    .filter(event -> "Token exchange successful.".equals(event.getFormattedMessage())).count());
+        } finally {
+            logger.setLevel(previous);
+            logger.detachAppender(events);
+            events.stop();
+        }
     }
 
     @Test
