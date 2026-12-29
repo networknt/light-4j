@@ -43,7 +43,6 @@ class UnifiedSecurityReloadTest {
     private final SecurityConfig oldSwtConfig = AbstractSwtVerifyHandler.config;
     private final JwtVerifier oldJwt = AbstractJwtVerifyHandler.jwtVerifier;
     private final SwtVerifier oldSwt = AbstractSwtVerifyHandler.swtVerifier;
-    private final SecurityConfig oldJwtSettings = JwtVerifier.config;
     private final SecurityConfig oldSwtSettings = SwtVerifier.config;
     private UnifiedSecurityHandler unified;
     private String observed;
@@ -82,7 +81,6 @@ class UnifiedSecurityReloadTest {
         AbstractJwtVerifyHandler.jwtVerifier = oldJwt;
         AbstractSwtVerifyHandler.config = oldSwtConfig;
         AbstractSwtVerifyHandler.swtVerifier = oldSwt;
-        JwtVerifier.config = oldJwtSettings;
         SwtVerifier.config = oldSwtSettings;
         cache.clearConfigCache(SecurityConfig.CONFIG_NAME);
         cache.putInConfigCache(SecurityConfig.CONFIG_NAME, original);

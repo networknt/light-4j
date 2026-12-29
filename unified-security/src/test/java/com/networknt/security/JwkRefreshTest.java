@@ -13,6 +13,7 @@ import org.jose4j.jwk.RsaJwkGenerator;
 import org.jose4j.jws.AlgorithmIdentifiers;
 import org.jose4j.jws.JsonWebSignature;
 import org.jose4j.jwt.JwtClaims;
+import org.jose4j.jwt.consumer.ErrorCodes;
 import org.jose4j.jwt.consumer.InvalidJwtSignatureException;
 import org.jose4j.jwt.consumer.InvalidJwtException;
 import org.junit.jupiter.api.AfterEach;
@@ -28,6 +29,7 @@ import java.security.cert.X509Certificate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -42,11 +44,6 @@ class JwkRefreshTest {
     private final Config cache = Config.getInstance();
     private final Map<String, Object> originalClient = ClientConfig.get().getMappedConfig();
     private final Map<String, Object> originalSecurity = SecurityConfig.load().getMappedConfig();
-    private final SecurityConfig oldConfig = JwtVerifier.config;
-    private final Map<String, X509Certificate> oldCertificates = JwtVerifier.certMap;
-    private final List<String> oldFingerprints = JwtVerifier.fingerPrints;
-    private final String oldAudience = JwtVerifier.audience;
-    private final Map<String, String> oldAudiences = JwtVerifier.audienceMap;
     private final AtomicLong clock = new AtomicLong();
     private final AtomicInteger calls = new AtomicInteger();
     private final AtomicInteger otherCalls = new AtomicInteger();
@@ -71,8 +68,6 @@ class JwkRefreshTest {
             }
         });
         server.start();
-        JwtVerifier.audience = null;
-        JwtVerifier.audienceMap = null;
         var security = new HashMap<>(originalSecurity);
         security.put("bootstrapFromKeyService", false);
         security.put("enableJwtCache", false);
@@ -86,8 +81,13 @@ class JwkRefreshTest {
     }
 
     private void configureClient(boolean multiple) {
+        configureClient(multiple, null);
+    }
+
+    private void configureClient(boolean multiple, String audience) {
         String url = "http://127.0.0.1:" + server.getAddress().getPort();
-        var first = Map.of("server_url", url, "uri", "/keys", "enableHttp2", false);
+        var first = new HashMap<String, Object>(Map.of("server_url", url, "uri", "/keys", "enableHttp2", false));
+        if (audience != null) first.put("audience", audience);
         var other = Map.of("server_url", url, "uri", "/other", "enableHttp2", false);
         var keys = multiple ? Map.of("server_url", url, "uri", "/default", "enableHttp2", false,
                 "serviceIdAuthServers", Map.of("first", first, "other", other)) : first;
@@ -111,11 +111,6 @@ class JwkRefreshTest {
         if (server != null) server.stop(0);
         replace(ClientConfig.CONFIG_NAME, originalClient);
         replace(SecurityConfig.CONFIG_NAME, originalSecurity);
-        JwtVerifier.config = oldConfig;
-        JwtVerifier.certMap = oldCertificates;
-        JwtVerifier.fingerPrints = oldFingerprints;
-        JwtVerifier.audience = oldAudience;
-        JwtVerifier.audienceMap = oldAudiences;
     }
 
     private String token(String kid) throws Exception {
@@ -496,15 +491,94 @@ class JwkRefreshTest {
         assertEquals(1, calls.get());
     }
 
-    @Test
-    void replacedVerifierIgnoresClaimsForARemovedCertificate() throws Exception {
-        var old = verifier(false);
-        old.enableJwtCache = true;
-        attachCache(old, JwtVerifier.JWT);
+    private SecurityConfig bootstrapSettings() {
+        var settings = spy(SecurityConfig.load());
+        when(settings.isBootstrapFromKeyService()).thenReturn(true);
+        return settings;
+    }
+
+    private JwtVerifier certificateVerifier() throws Exception {
         var certificate = mock(X509Certificate.class);
         when(certificate.getPublicKey()).thenReturn(signingKey.getPublicKey());
         when(certificate.getEncoded()).thenReturn(new byte[]{1});
-        JwtVerifier.certMap = Map.of("current", certificate);
+        var settings = spy(SecurityConfig.load());
+        when(settings.getCertificate()).thenReturn(Map.of("current", "test.crt"));
+        when(settings.getKeyResolver()).thenReturn(JwtVerifier.JWT_KEY_RESOLVER_X509CERT);
+        return new JwtVerifier(settings) {
+            @Override
+            public X509Certificate readCertificate(String filename) {
+                return certificate;
+            }
+        };
+    }
+
+    // Stop the request after parsing, then resume it while the replacement is loading its first key set.
+    private JwtClaims duringReload(JwtVerifier active, Callable<JwtClaims> request) throws Exception {
+        var parsed = new CountDownLatch(1);
+        var loading = new CountDownLatch(1);
+        var resume = new CountDownLatch(1);
+        doAnswer(call -> {
+            var context = call.callRealMethod();
+            parsed.countDown();
+            assertTrue(loading.await(10, TimeUnit.SECONDS));
+            return context;
+        }).when(active).parseJwt(anyString());
+
+        var settings = bootstrapSettings();
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var reload = pool.submit(() -> {
+                assertTrue(parsed.await(10, TimeUnit.SECONDS));
+                try (var oauth = mockStatic(OauthHelper.class)) {
+                    oauth.when(() -> OauthHelper.getKey(any())).thenAnswer(call -> {
+                        loading.countDown();
+                        assertTrue(resume.await(10, TimeUnit.SECONDS));
+                        return response;
+                    });
+                    return new JwtVerifier(settings);
+                }
+            });
+            try {
+                return request.call();
+            } finally {
+                resume.countDown();
+                reload.get(10, TimeUnit.SECONDS);
+            }
+        }
+    }
+
+    @Test
+    void inFlightRequestKeepsPathAudienceDuringReload() throws Exception {
+        configureClient(true);
+        publish("current");
+        var servers = ClientConfig.get().getOAuth().getToken().getKey().getServiceIdAuthServers();
+        // The second service has not been visited when the first key request blocks.
+        String service = servers.keySet().stream().skip(1).findFirst().orElseThrow();
+        servers.get(service).setAudience("required");
+        var active = spy(new JwtVerifier(bootstrapSettings()));
+        String current = token("current");
+        String path = "/" + service;
+        var error = assertThrows(InvalidJwtException.class,
+                () -> duringReload(active, () -> active.verifyJwt(current, false, true, path, path, null)));
+        assertTrue(error.hasErrorCode(ErrorCodes.AUDIENCE_INVALID));
+    }
+
+    @Test
+    void inFlightRequestKeepsCertificateDuringReload() throws Exception {
+        configureClient(false);
+        publish("replacement");
+        var active = spy(certificateVerifier());
+        String current = token("current");
+        var claims = duringReload(active, () -> active.verifyJwt(current, false, true));
+        assertEquals("fixture", claims.getSubject());
+        assertEquals(1, active.getFingerPrints().size());
+    }
+
+    @Test
+    void replacedVerifierIgnoresClaimsForARemovedCertificate() throws Exception {
+        configureClient(false);
+        var old = certificateVerifier();
+        old.enableJwtCache = true;
+        attachCache(old, JwtVerifier.JWT);
         String current = token("current");
         assertEquals("fixture", old.verifyJwt(current, false, true).getSubject());
 
@@ -517,18 +591,22 @@ class JwkRefreshTest {
 
     @Test
     void replacedVerifierChecksAChangedAudience() throws Exception {
-        var old = verifier(false);
+        configureClient(false, "required");
+        var old = new JwtVerifier(SecurityConfig.load());
         old.enableJwtCache = true;
         attachCache(old, JwtVerifier.JWT);
         publish("current");
         String current = token("current");
         assertEquals("fixture", old.verifyJwt(current, false, true).getSubject());
 
-        var replacement = verifier(false);
+        // Enable bootstrap without changing the client or clearing the shared cache.
+        var replacement = new JwtVerifier(bootstrapSettings());
         replacement.enableJwtCache = true;
         replacement.cacheManager = old.cacheManager;
-        JwtVerifier.audience = "required";
         assertThrows(InvalidJwtException.class, () -> replacement.verifyJwt(current, false, true));
+
+        old.enableJwtCache = false;
+        assertEquals("fixture", old.verifyJwt(current, false, true).getSubject());
     }
 
     @ParameterizedTest
