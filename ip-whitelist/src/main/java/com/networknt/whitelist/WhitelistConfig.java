@@ -66,17 +66,17 @@ public class WhitelistConfig {
     /**
      * Standard full IPv6 address
      */
-    private static final Pattern IP6_EXACT = Pattern.compile("(?:[a-zA-Z0-9]{1,4}:){7}[a-zA-Z0-9]{1,4}");
+    private static final Pattern IP6_EXACT = Pattern.compile("(?:[a-fA-F0-9]{1,4}:){7}[a-fA-F0-9]{1,4}");
 
     /**
      * Standard full IPv6 address, with some parts replaced by a '*'
      */
-    private static final Pattern IP6_WILDCARD = Pattern.compile("(?:(?:[a-zA-Z0-9]{1,4}|\\*):){7}(?:[a-zA-Z0-9]{1,4}|\\*)");
+    private static final Pattern IP6_WILDCARD = Pattern.compile("(?:(?:[a-fA-F0-9]{1,4}|\\*):){7}(?:[a-fA-F0-9]{1,4}|\\*)");
 
     /**
      * Standard full IPv6 address with subnet specified via slash notation
      */
-    private static final Pattern IP6_SLASH = Pattern.compile("(?:[a-zA-Z0-9]{1,4}:){7}[a-zA-Z0-9]{1,4}\\/\\d{1,3}");
+    private static final Pattern IP6_SLASH = Pattern.compile("(?:[a-fA-F0-9]{1,4}:){7}[a-fA-F0-9]{1,4}\\/\\d{1,3}");
 
     @BooleanField(
             configFieldName = ENABLED,
@@ -144,7 +144,9 @@ public class WhitelistConfig {
     private WhitelistConfig(Map<String, Object> mappedConfig) {
         this.mappedConfig = mappedConfig;
         setConfigData();
-        setConfigMap();
+        if (enabled) {
+            setConfigMap();
+        }
     }
 
     public static WhitelistConfig load() {
@@ -257,9 +259,6 @@ public class WhitelistConfig {
                 throw new ConfigException("Duplicate whitelist path after normalization: " + prefix);
             }
             if (!(entry.getValue() instanceof List<?> peers) || peers.isEmpty()) {
-                if (!enabled) {
-                    continue;
-                }
                 throw new ConfigException("Whitelist path '" + entry.getKey() + "' requires a non-empty list of IP rules");
             }
             for (Object rule : peers) {
