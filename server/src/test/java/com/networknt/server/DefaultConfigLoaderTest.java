@@ -1,5 +1,9 @@
 package com.networknt.server;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.networknt.client.ssl.CompositeX509TrustManager;
 import com.networknt.config.JsonMapper;
 import org.junit.jupiter.api.Assertions;
@@ -129,6 +133,51 @@ public class DefaultConfigLoaderTest {
         var entries = (Map<?, ?>) parseNested("\n  proxyHost:\n  malformed\n    ignored: true\n  port: 8080\n  end:");
         Assertions.assertEquals(Map.of("proxyHost", "", "port", "8080", "end", ""), entries);
         Assertions.assertEquals(List.of("proxyHost", "port", "end"), List.copyOf(entries.keySet()));
+    }
+
+    @Test
+    void readsSameIndentListsWithoutConsumingSiblingKeys() throws Exception {
+        var entries = (Map<?, ?>) parseNested("""
+                paths:
+                - /a
+                - /b
+                routes:
+                - url: https://host:8443
+                  enabled: true
+                -
+                  url: db:5432
+                -suffix: value
+                end: done
+                """);
+        Assertions.assertEquals(List.of("paths", "routes", "-suffix", "end"), List.copyOf(entries.keySet()));
+        Assertions.assertEquals(List.of("/a", "/b"), entries.get("paths"));
+        Assertions.assertEquals(List.of(Map.of("url", "https://host:8443", "enabled", "true"),
+                Map.of("url", "db:5432")), entries.get("routes"));
+        Assertions.assertEquals("value", entries.get("-suffix"));
+        Assertions.assertEquals("done", entries.get("end"));
+    }
+
+    @Test
+    void warnsWithoutLoggingIgnoredScalarContents() throws Exception {
+        Logger logger = (Logger) DefaultConfigLoader.logger;
+        Level previous = logger.getLevel();
+        ListAppender<ILoggingEvent> events = new ListAppender<>();
+        events.start();
+        logger.addAppender(events);
+        try {
+            logger.setLevel(Level.WARN);
+            Assertions.assertEquals(Map.of("privateKey", "|", "next", "privateValue"),
+                    parseNested("\n  privateKey: |\n    privateText\n  next: privateValue\n    privateText"));
+            Assertions.assertEquals(2, events.list.size());
+            for (ILoggingEvent event : events.list) {
+                Assertions.assertEquals(Level.WARN, event.getLevel());
+                Assertions.assertFalse(event.getFormattedMessage().contains("private"));
+            }
+        } finally {
+            logger.setLevel(previous);
+            logger.detachAppender(events);
+            events.stop();
+        }
     }
 
     @Test
