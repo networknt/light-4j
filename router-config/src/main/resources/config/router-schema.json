@@ -100,6 +100,13 @@
       "default" : 3,
       "format" : "int32"
     },
+    "pathPrefixMaxConnectionRetries" : {
+      "type" : "object",
+      "description" : "Longest matching path segment prefix overrides global and target retries. Zero disables retries.",
+      "additionalProperties" : {
+        "type" : "integer"
+      }
+    },
     "preResolveFQDN2IP" : {
       "type" : "boolean",
       "description" : "Pre-resolve FQDN to IP for downstream connections. Default to false in most case, and it should be\nonly used when the downstream FQDN is a load balancer for multiple real API servers.",
