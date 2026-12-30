@@ -1,0 +1,84 @@
+package com.networknt.review;
+
+import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import org.yaml.snakeyaml.LoaderOptions;
+import org.yaml.snakeyaml.Yaml;
+import org.yaml.snakeyaml.constructor.SafeConstructor;
+
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
+import java.util.Map;
+
+/** Data-only readers. Do not call Config.getInstance() or initialize application providers. */
+final class Documents {
+    static final int LIMIT = 1_048_576;
+    static final ObjectMapper JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+
+    private Documents() {}
+
+    static byte[] read(Path path) throws IOException {
+        if (!Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) throw new IOException();
+        try (var in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            return read(in);
+        }
+    }
+
+    static byte[] read(InputStream in) throws IOException {
+        byte[] data = in.readNBytes(LIMIT + 1);
+        if (data.length > LIMIT) throw new IOException();
+        return data;
+    }
+
+    static InputStream stock(String name) {
+        return Documents.class.getResourceAsStream("/META-INF/light-4j-review/" + name);
+    }
+
+    static String location(Exception error) {
+        if (error instanceof org.yaml.snakeyaml.error.MarkedYAMLException marked) {
+            var mark = marked.getProblemMark();
+            if (mark != null) return "line " + (mark.getLine() + 1) + ", column " + (mark.getColumn() + 1);
+        }
+        return "";
+    }
+
+    static Map<String, Object> yaml(byte[] data) {
+        LoaderOptions options = new LoaderOptions();
+        Object root = new Yaml(new SafeConstructor(options)).load(new java.io.ByteArrayInputStream(data));
+        if (root == null) return null;
+        return mapping(root);
+    }
+
+    @SuppressWarnings("unchecked")
+    static Map<String, Object> mapping(Object value) {
+        if (!(value instanceof Map<?, ?> map) || !map.keySet().stream().allMatch(String.class::isInstance)) {
+            throw new IllegalArgumentException("Expected a mapping");
+        }
+        return (Map<String, Object>) map;
+    }
+
+    static Map<String, Object> environment(Path file) throws IOException {
+        if (file == null) return Map.of();
+        var map = mapping(JSON.readValue(read(file), Object.class));
+        if (!map.values().stream().allMatch(String.class::isInstance)) {
+            throw new IllegalArgumentException("Expected a JSON string map");
+        }
+        return map;
+    }
+
+    static int threshold(Path file) throws IOException {
+        if (file == null) return 0;
+        var policy = yaml(read(file));
+        var rules = mapping(policy.get("rules"));
+        var rule = mapping(rules.get("CLI101"));
+        if (policy.size() != 3 || !Integer.valueOf(1).equals(policy.get("version"))
+                || !"networknt-jdk".equals(policy.get("client")) || rules.size() != 1
+                || rule.size() != 1 || !(rule.get("minRequestTimeoutMs") instanceof Integer ms) || ms <= 0) {
+            throw new IllegalArgumentException("Invalid review policy");
+        }
+        return ms;
+    }
+}

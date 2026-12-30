@@ -4,6 +4,8 @@
 
 ### Added
 
+- Review local server and client request settings before deployment with the offline [config-review CLI](config-review/README.md). It reports ignored overrides, invalid settings and optional retry policy warnings in text or JSON (#2848).
+
 - Set `server.readTimeout` in values.yml to a positive socket read timeout in milliseconds (for example, `5000`). Restart the server to apply it to HTTP and HTTPS listeners. Omitted or nonpositive values preserve the transport default. This limits read inactivity, including stalled uploads. A timeout can close the connection before a response is sent. With HTTP/2 this covers the whole connection, including time spent waiting for a response. **Before enabling**, choose a timeout longer than the slowest response, the longest streaming gap and the expected idle time of pooled connections. Leave it unset if those intervals are unbounded.
 
 ### Fixed
