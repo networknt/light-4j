@@ -27,9 +27,12 @@ import com.jayway.jsonpath.spi.mapper.MappingProvider;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.InputStream;
 import java.util.EnumSet;
+import java.util.Map;
 import java.util.Set;
 
 public class MaskTest {
@@ -100,6 +103,28 @@ public class MaskTest {
         Assertions.assertEquals(JsonPath.parse(output).read("$.contact.phone"), "************");
         Assertions.assertEquals(JsonPath.parse(output).read("$.password"), "******");
         Assertions.assertEquals(output, "{\"name\":\"Steve\",\"contact\":{\"phone\":\"************\"},\"password\":\"******\"}");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"12345678901234", "12.34", "true", "{\"secret\":\"fixture\"}"})
+    void masksNonStringTargetAfterAnotherRuleMatches(String value) {
+        String input = "{\"contact\":{\"phone\":\"123\"},\"password\":" + value + "}";
+        String masked = Mask.maskJson(input, "test1");
+        Assertions.assertEquals("{\"contact\":{\"phone\":\"***\"},\"password\":\"*\"}", masked);
+    }
+
+    @Test
+    void masksEachWildcardMatchAndPreservesNull() {
+        String input = "{\"items\":[\"abc\",123,12345678901234,12.34,false,{\"secret\":1},null]}";
+        String masked = Mask.maskJson(input, Map.of("$.items[*]", "(.*)"));
+        Assertions.assertEquals("{\"items\":[\"***\",\"***\",\"*\",\"*\",\"*\",\"*\",null]}", masked);
+    }
+
+    @Test
+    void masksSingleWildcardMatchAndDirectArray() {
+        String input = "{\"items\":[{\"id\":12345678901234}],\"values\":[true,\"abc\",null]}";
+        String masked = Mask.maskJson(input, Map.of("$.items[*].id", "(.*)", "$.values", "(.*)"));
+        Assertions.assertEquals("{\"items\":[{\"id\":\"*\"}],\"values\":[\"*\",\"***\",null]}", masked);
     }
 
     @Test
