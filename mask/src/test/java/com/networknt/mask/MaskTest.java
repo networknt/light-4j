@@ -22,14 +22,19 @@ import com.jayway.jsonpath.JsonPath;
 import com.jayway.jsonpath.Option;
 import com.jayway.jsonpath.spi.json.Jackson3JsonProvider;
 import com.jayway.jsonpath.spi.json.JsonProvider;
+import com.jayway.jsonpath.spi.json.JsonSmartJsonProvider;
 import com.jayway.jsonpath.spi.mapper.Jackson3MappingProvider;
 import com.jayway.jsonpath.spi.mapper.MappingProvider;
 import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.InputStream;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Set;
 
 public class MaskTest {
@@ -100,6 +105,74 @@ public class MaskTest {
         Assertions.assertEquals(JsonPath.parse(output).read("$.contact.phone"), "************");
         Assertions.assertEquals(JsonPath.parse(output).read("$.password"), "******");
         Assertions.assertEquals(output, "{\"name\":\"Steve\",\"contact\":{\"phone\":\"************\"},\"password\":\"******\"}");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"12345678901234", "12.34", "true", "{\"secret\":\"fixture\"}"})
+    void masksNonStringTargetAfterAnotherRuleMatches(String value) {
+        String input = "{\"contact\":{\"phone\":\"123\"},\"password\":" + value + "}";
+        String masked = Mask.maskJson(input, "test1");
+        Assertions.assertEquals("{\"contact\":{\"phone\":\"***\"},\"password\":\"*\"}", masked);
+    }
+
+    @Test
+    void masksDetachedCopyOfRequestBody() {
+        Map<String, Object> contact = new LinkedHashMap<>();
+        contact.put("phone", "123");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("contact", contact);
+        body.put("password", true);
+
+        String masked = Mask.maskJson(body, "test1");
+
+        Assertions.assertEquals("{\"contact\":{\"phone\":\"***\"},\"password\":\"*\"}", masked);
+        Assertions.assertEquals(true, body.get("password"));
+        Assertions.assertSame(contact, body.get("contact"));
+        Assertions.assertEquals("123", contact.get("phone"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"$", "@", " @ "})
+    void masksRootObjectWithDynamicRule(String path) {
+        Assertions.assertEquals("\"*\"", Mask.maskJson("{\"id\":123}", Map.of(path, "(.*)")));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"root", "rootAlias", "paddedRootAlias"})
+    void masksRootObjectWithConfiguredRule(String key) {
+        Assertions.assertEquals("\"*\"", Mask.maskJson("{\"id\":123}", key));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"$", "@", " @ "})
+    void rootRuleHonorsListenersAndPreservesDocumentShape(String path) {
+        Configuration config = Configuration.defaultConfiguration()
+                .jsonProvider(new JsonSmartJsonProvider())
+                .addOptions(Option.ALWAYS_RETURN_LIST);
+        Map<String, String> rootRule = Map.of(path, "(.*)");
+        DocumentContext ctx = JsonPath.using(config).parse("{\"id\":123}");
+        Assertions.assertEquals("\"*\"", Mask.maskJson(ctx, rootRule));
+
+        Configuration guarded = config.addEvaluationListeners(match -> {
+            throw new IllegalArgumentException("Unsupported target");
+        });
+        DocumentContext guardedCtx = JsonPath.using(guarded).parse("{\"id\":123}");
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> Mask.maskJson(guardedCtx, rootRule));
+    }
+
+    @Test
+    void masksEachWildcardMatchAndPreservesNull() {
+        String input = "{\"items\":[\"abc\",123,12345678901234,12.34,false,{\"secret\":1},null]}";
+        String masked = Mask.maskJson(input, Map.of("$.items[*]", "(.*)"));
+        Assertions.assertEquals("{\"items\":[\"***\",\"***\",\"*\",\"*\",\"*\",\"*\",null]}", masked);
+    }
+
+    @Test
+    void masksSingleWildcardMatchAndDirectArray() {
+        String input = "{\"items\":[{\"id\":12345678901234}],\"values\":[true,\"abc\",null]}";
+        String masked = Mask.maskJson(input, Map.of("$.items[*].id", "(.*)", "$.values", "(.*)"));
+        Assertions.assertEquals("{\"items\":[{\"id\":\"*\"}],\"values\":[\"*\",\"***\",null]}", masked);
     }
 
     @Test

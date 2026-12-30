@@ -19,6 +19,7 @@ package com.networknt.mask;
 import tools.jackson.databind.JsonNode;
 import com.jayway.jsonpath.*;
 import com.networknt.config.Config;
+import com.networknt.config.JsonMapper;
 import com.networknt.server.ModuleRegistry;
 import com.networknt.utility.StringUtils;
 import org.owasp.encoder.Encode;
@@ -32,7 +33,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * A utility to mask sensitive data based on regex pattern before logging
+ * A utility to mask sensitive data based on regex pattern before logging.
+ * JSON rules apply the configured expression to strings and integers and process
+ * arrays element by element. Other non-null matches, including large numbers,
+ * decimals, booleans and objects, are replaced in full with a single asterisk.
  *
  * @author Steve Hu
  */
@@ -173,8 +177,8 @@ public class Mask {
     public static String maskJson(Object input, String key) {
         if(input == null)
             return null;
-        DocumentContext ctx = JsonPath.parse(input);
-        return maskJson(ctx, key);
+        // BodyDumper passes the live request attachment. JSONPath updates its input in place.
+        return maskJson(Configuration.defaultConfiguration().jsonProvider().toJson(input), key);
     }
 
     public static String maskJson(DocumentContext ctx, String key) {
@@ -190,9 +194,9 @@ public class Mask {
                 Iterator<Map.Entry<String, JsonNode>> iterator = configNode.properties().iterator();
                 while (iterator.hasNext()) {
                     Map.Entry<String, JsonNode> entry = iterator.next();
-                    applyMask(entry, ctx);
+                    ctx = applyMask(entry.getKey(), entry.getValue().asText(), ctx);
                 }
-                return ctx.jsonString();
+                return maskedJson(ctx);
             } else {
                 logger.warn("mask.json doesn't contain the key {} ", Encode.forJava(key));
             }
@@ -223,56 +227,48 @@ public class Mask {
         if(ctx == null || jsonPathRules == null || jsonPathRules.isEmpty())
             return ctx != null ? ctx.jsonString() : null;
         for (Map.Entry<String, String> entry : jsonPathRules.entrySet()) {
-            applyMask(entry.getKey(), entry.getValue(), ctx);
+            ctx = applyMask(entry.getKey(), entry.getValue(), ctx);
         }
-        return ctx.jsonString();
+        return maskedJson(ctx);
     }
 
-    private static void applyMask(Map.Entry<String, JsonNode> entry, DocumentContext ctx) {
-        applyMask(entry.getKey(), entry.getValue().asText(), ctx);
+    private static String maskedJson(DocumentContext ctx) {
+        // Some JSONPath providers cannot serialize a string at the document root.
+        return ctx.json() instanceof String value ? JsonMapper.toJson(value) : ctx.jsonString();
     }
 
-    private static void applyMask(String jsonPath, String expression, DocumentContext ctx) {
-        Object value;
+    private static DocumentContext applyMask(String jsonPath, String expression, DocumentContext ctx) {
+        String path = jsonPath.trim();
+        if ("$".equals(path) || "@".equals(path)) {
+            // Trigger evaluation listeners, then mask the actual root without read options
+            // such as ALWAYS_RETURN_LIST. JSONPath cannot map the root in place.
+            ctx.read(path);
+            Object masked = maskValue(ctx.json(), expression);
+            return JsonPath.using(ctx.configuration()).parse(masked);
+        }
         try {
-            value = ctx.read(jsonPath);
-            if (!(value instanceof String || value instanceof Integer || value instanceof List<?>)) {
-                logger.error("The value specified by path {} cannot be masked", jsonPath);
-            } else {
-                if (!(value instanceof List<?>)) {
-                    ctx.set(jsonPath, replaceWithMask(value.toString(), MASK_REPLACEMENT_CHAR.charAt(0), expression));
-                } else if(value instanceof List<?>){
-                    maskList(ctx, jsonPath, expression);
-                }
-            }
+            // Map the actual matches so a wildcard with one result behaves like any other wildcard.
+            ctx.map(jsonPath, (value, configuration) -> maskValue(value, expression));
         } catch (PathNotFoundException e) {
             logger.warn("JsonPath {} could not be found.", jsonPath);
         }
+        return ctx;
     }
 
-    private static void maskList(DocumentContext ctx, String jsonPath, String expression) {
-        ctx.configuration().addOptions(Option.AS_PATH_LIST);
-        Configuration conf = Configuration.builder().options(Option.AS_PATH_LIST).build();
-        DocumentContext context = JsonPath.using(conf).parse(ctx.jsonString());
-        List<String> pathList = context.read(jsonPath);
-        if(pathList != null && pathList.size() == 1) {
-            String path = pathList.get(0);
-            Object readValues = ctx.read(path);
-            List values = new ArrayList();
-            if(readValues instanceof String){
-                values.add(readValues);
-            } else {
-                values = ctx.read(path);
-            }
-            List maskedValue = new ArrayList();
-            values.forEach(o -> maskedValue.add(replaceWithMask(o.toString(), MASK_REPLACEMENT_CHAR.charAt(0), expression)));
-            ctx.set(path, maskedValue.size() == 1 && !(readValues instanceof List) ? maskedValue.get(0) : maskedValue);
-        } else {
-            for (String path : Optional.ofNullable(pathList).orElse(Collections.emptyList())) {
-                Object value = ctx.read(path);
-                ctx.set(path, replaceWithMask(value.toString(), MASK_REPLACEMENT_CHAR.charAt(0), expression));
-            }
+    private static Object maskValue(Object value, String expression) {
+        if (value == null) return null;
+        if (value instanceof String || value instanceof Integer) {
+            return replaceWithMask(value.toString(), MASK_REPLACEMENT_CHAR.charAt(0), expression);
         }
+        if (value instanceof List<?> values) {
+            List<Object> masked = new ArrayList<>(values.size());
+            for (Object element : values) {
+                masked.add(maskValue(element, expression));
+            }
+            return masked;
+        }
+        // Never return a matched object or reveal its contents through a partial regex.
+        return MASK_REPLACEMENT_CHAR;
     }
 
     @SuppressWarnings("unchecked")
