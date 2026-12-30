@@ -146,15 +146,16 @@ public class MaskTest {
         Configuration config = Configuration.defaultConfiguration()
                 .jsonProvider(new JsonSmartJsonProvider())
                 .addOptions(Option.ALWAYS_RETURN_LIST);
+        Map<String, String> rootRule = Map.of("$", "(.*)");
         DocumentContext ctx = JsonPath.using(config).parse("{\"id\":123}");
-        Assertions.assertEquals("\"*\"", Mask.maskJson(ctx, Map.of("$", "(.*)")));
+        Assertions.assertEquals("\"*\"", Mask.maskJson(ctx, rootRule));
 
         Configuration guarded = config.addEvaluationListeners(match -> {
             throw new IllegalArgumentException("Unsupported target");
         });
         DocumentContext guardedCtx = JsonPath.using(guarded).parse("{\"id\":123}");
         Assertions.assertThrows(IllegalArgumentException.class,
-                () -> Mask.maskJson(guardedCtx, Map.of("$", "(.*)")));
+                () -> Mask.maskJson(guardedCtx, rootRule));
     }
 
     @Test
