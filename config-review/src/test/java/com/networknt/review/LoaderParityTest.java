@@ -1,0 +1,209 @@
+package com.networknt.review;
+
+import com.networknt.client.ClientConfig;
+import com.networknt.config.Config;
+import com.networknt.config.ConfigException;
+import com.networknt.server.ServerConfig;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/** Compare the standard loader with the offline reviewer without sharing runtime caches. */
+class LoaderParityTest {
+    @TempDir Path dir;
+
+    private void write(String name, String data) throws IOException {
+        Files.writeString(dir.resolve(name), data);
+    }
+
+    private ReviewReport compare(String scenario, String module) throws Exception {
+        run(LoaderParityTest.class, scenario);
+        return ConfigReviewer.review(new ReviewRequest(List.of(dir), List.of(), Set.of(module),
+                0, null, null, null));
+    }
+
+    private static List<String> ids(ReviewReport report) {
+        return report.findings().stream().map(ReviewReport.Finding::id).sorted().toList();
+    }
+
+    private static void failed(ReviewReport report, String id) {
+        assertTrue(ids(report).contains(id), report::text);
+        assertEquals("partial", report.coverage());
+        assertEquals(1, report.exitCode(false, false));
+        assertFalse(report.text().contains("CANARY"));
+    }
+
+    @Test
+    void unknownClientPropertyFailsBinding() throws Exception {
+        write("client.yml", "request: {timeuot: 300}");
+        failed(compare("unknownClient", "client.request"), "CFG001");
+    }
+
+    @Test
+    void collisionCannotHideRequiredPlaceholder() throws Exception {
+        write("server.yml", "enableHttp: true\nworkerThreads: ${missing:?CANARY}\n'${worker:workerThreads}': 10");
+        failed(compare("badServer", "server"), "CFG002");
+    }
+
+    @Test
+    void requiredInUnknownFieldIsStillResolved() throws Exception {
+        write("server.yml", "enableHttp: true\nunknown:\n  - '${missing:?CANARY}'");
+        failed(compare("badServer", "server"), "CFG002");
+    }
+
+    @Test
+    void packagedStartupShadowsExternalYaml() throws Exception {
+        write("startup.yaml", "[CANARY");
+        var report = compare("stockStartup", "server");
+        assertEquals(List.of("CFG101"), ids(report));
+        assertEquals("bundled/config/startup.yml", report.sources().get("startup"));
+        assertEquals(0, report.exitCode(false, true));
+    }
+
+    @Test
+    void startupInjectedKeyDeclaresLoader() throws Exception {
+        write("startup.yml", "'${name}': demo");
+        write("values.yml", "name: configLoaderClass");
+        var report = compare("customStartup", "server");
+        assertEquals(List.of("COV001"), ids(report));
+        assertEquals(1, report.exitCode(false, true));
+    }
+
+    @Test
+    void startupEmptyLoaderUsesDefault() throws Exception {
+        write("startup.yml", "configLoaderClass: ${loader:}");
+        var report = compare("emptyStartup", "server");
+        assertEquals("complete", report.coverage());
+        assertTrue(report.findings().isEmpty());
+    }
+
+    @Test
+    void startupRequiresExpansion() throws Exception {
+        write("startup.yml", "other: ${missing:?CANARY}");
+        failed(compare("badStartup", "server"), "CFG002");
+    }
+
+    @Test
+    void emptyClientLeavesOtherResultsIntact() throws Exception {
+        write("client.yaml", "# empty");
+        write("server.yml", "enableHttp: true\nworkerThreads: 0");
+        var report = ConfigReviewer.review(new ReviewRequest(List.of(dir), List.of(), Set.of("client.request", "server"),
+                0, null, null, null));
+        assertEquals(List.of("COV001", "SRV101"), ids(report));
+        assertEquals(0, report.exitCode(false, false));
+        assertEquals(1, report.exitCode(false, true));
+        run(ReviewCli.class, "--modules", "client.request,server", "--config-dir", dir.toString());
+    }
+
+    @Test
+    void injectedMappingIsNotExpandedAgain() throws Exception {
+        write("client.yml", "request: ${defaults}");
+        write("values.yml", "defaults:\n  timeout: ${foo:$}");
+        failed(compare("badClient", "client.request"), "CFG001");
+    }
+
+    @Test
+    void nullInjectionOptionsUseDefaults() throws Exception {
+        write("config.yml", "exclusionConfigFileList: null\nconvertEnvVars: null\nallowDefaultValueEmpty: true");
+        assertTrue(compare("stockServer", "server").findings().isEmpty());
+        write("server.yml", "enableHttps: true");
+        write("config.yml", "allowDefaultValueEmpty: null");
+        assertTrue(compare("stockServer", "server").findings().isEmpty());
+    }
+
+    @Test
+    void applicationMappingsMayHaveNumericKeys() throws Exception {
+        write("values.yml", "unrelated: {200: ok, 404: missing}");
+        assertTrue(compare("stockServer", "server").findings().isEmpty());
+    }
+
+    @Test
+    void onlyReachableReferencesConsumeOverrides() throws Exception {
+        write("values.yml", "server.workerThreads: 20\nother: ${server.workerThreads}\nref: ${other}");
+        write("server.yml", "enableHttp: true\nworkerThreads: 10");
+        assertEquals(List.of("CFG102"), ids(compare("hardcoded", "server")));
+        write("server.yml", "enableHttp: true\nworkerThreads: ${ref}");
+        assertTrue(compare("indirect", "server").findings().isEmpty());
+    }
+
+    @Test
+    void referencesFromOtherSelectedSectionsCount() throws Exception {
+        write("values.yml", "client.timeout: 1200");
+        write("server.yml", "enableHttp: true\nreadTimeout: ${client.timeout}");
+        write("client.yml", "request: {timeout: 500}");
+        var request = new ReviewRequest(List.of(dir), List.of(), Set.of("server", "client.request"),
+                0, null, null, null);
+        assertTrue(ConfigReviewer.review(request).findings().isEmpty());
+    }
+
+    @Test
+    void duplicateKeysUseLastValueWithoutLeakingOnEitherStream() throws Exception {
+        write("values.yml", "CANARY: 10\nCANARY: 0");
+        write("server.yml", "enableHttp: true\nworkerThreads: ${CANARY}");
+        for (String format : List.of("json", "text")) {
+            run(ReviewCli.class, "--modules", "server", "--config-dir", dir.toString(), "--format", format);
+            String output = Files.readString(dir.resolve("out"));
+            assertTrue(output.contains("SRV101"));
+            assertFalse(output.contains("CANARY"));
+            assertTrue(Files.readString(dir.resolve("err")).isBlank());
+        }
+    }
+
+    private void run(Class<?> entry, String... args) throws Exception {
+        String cp = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
+        if (entry == LoaderParityTest.class) cp += File.pathSeparator + Path.of("../server/src/main/resources").toAbsolutePath();
+        var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+                "-cp", cp, "-Dlight-4j-config-dir=" + dir, "-Dinjection_order=0", entry.getName()));
+        command.addAll(List.of(args));
+        var builder = new ProcessBuilder(command);
+        builder.environment().clear();
+        var process = builder.redirectOutput(dir.resolve("out").toFile()).redirectError(dir.resolve("err").toFile()).start();
+        try {
+            assertTrue(process.waitFor(30, TimeUnit.SECONDS));
+            assertEquals(0, process.exitValue(), () -> "Child failed for " + args[0]);
+        } finally {
+            process.destroyForcibly();
+        }
+    }
+
+    public static void main(String[] args) {
+        switch (args[0]) {
+            case "unknownClient" -> failsBinding("UnrecognizedPropertyException");
+            case "badClient" -> failsBinding("InvalidFormatException");
+            case "badServer" -> failsExpansion("server");
+            case "badStartup" -> failsExpansion("startup");
+            case "stockStartup" -> assertEquals("dummyEntry", Config.getInstance().getJsonMapConfig("startup").get("dummy"));
+            case "customStartup" -> assertEquals("demo", Config.getInstance().getJsonMapConfig("startup").get("configLoaderClass"));
+            case "emptyStartup" -> assertNull(Config.getInstance().getJsonMapConfig("startup").get("configLoaderClass"));
+            case "stockServer" -> assertTrue(ServerConfig.load().isEnableHttps());
+            case "hardcoded" -> assertEquals(10, ServerConfig.load().getWorkerThreads());
+            case "indirect" -> assertEquals(20, ServerConfig.load().getWorkerThreads());
+            default -> fail();
+        }
+    }
+
+    private static void failsBinding(String expectedType) {
+        Throwable error = assertThrows(RuntimeException.class, ClientConfig::get);
+        while (!expectedType.equals(error.getClass().getSimpleName()) && error.getCause() != null) {
+            error = error.getCause();
+        }
+        assertEquals(expectedType, error.getClass().getSimpleName());
+    }
+
+    private static void failsExpansion(String module) {
+        var config = Config.getInstance();
+        Throwable error = assertThrows(RuntimeException.class, () -> config.getJsonMapConfig(module));
+        while (error.getCause() != null) error = error.getCause();
+        assertInstanceOf(ConfigException.class, error);
+    }
+}
