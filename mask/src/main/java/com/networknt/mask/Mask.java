@@ -32,7 +32,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * A utility to mask sensitive data based on regex pattern before logging
+ * A utility to mask sensitive data based on regex pattern before logging.
+ * JSON rules apply the configured expression to strings and integers and process
+ * arrays element by element. Other non-null matches, including large numbers,
+ * decimals, booleans and objects, are replaced in full with a single asterisk.
  *
  * @author Steve Hu
  */
@@ -233,46 +236,28 @@ public class Mask {
     }
 
     private static void applyMask(String jsonPath, String expression, DocumentContext ctx) {
-        Object value;
         try {
-            value = ctx.read(jsonPath);
-            if (!(value instanceof String || value instanceof Integer || value instanceof List<?>)) {
-                logger.error("The value specified by path {} cannot be masked", jsonPath);
-            } else {
-                if (!(value instanceof List<?>)) {
-                    ctx.set(jsonPath, replaceWithMask(value.toString(), MASK_REPLACEMENT_CHAR.charAt(0), expression));
-                } else if(value instanceof List<?>){
-                    maskList(ctx, jsonPath, expression);
-                }
-            }
+            // Map the actual matches so a wildcard with one result behaves like any other wildcard.
+            ctx.map(jsonPath, (value, configuration) -> maskValue(value, expression));
         } catch (PathNotFoundException e) {
             logger.warn("JsonPath {} could not be found.", jsonPath);
         }
     }
 
-    private static void maskList(DocumentContext ctx, String jsonPath, String expression) {
-        ctx.configuration().addOptions(Option.AS_PATH_LIST);
-        Configuration conf = Configuration.builder().options(Option.AS_PATH_LIST).build();
-        DocumentContext context = JsonPath.using(conf).parse(ctx.jsonString());
-        List<String> pathList = context.read(jsonPath);
-        if(pathList != null && pathList.size() == 1) {
-            String path = pathList.get(0);
-            Object readValues = ctx.read(path);
-            List values = new ArrayList();
-            if(readValues instanceof String){
-                values.add(readValues);
-            } else {
-                values = ctx.read(path);
-            }
-            List maskedValue = new ArrayList();
-            values.forEach(o -> maskedValue.add(replaceWithMask(o.toString(), MASK_REPLACEMENT_CHAR.charAt(0), expression)));
-            ctx.set(path, maskedValue.size() == 1 && !(readValues instanceof List) ? maskedValue.get(0) : maskedValue);
-        } else {
-            for (String path : Optional.ofNullable(pathList).orElse(Collections.emptyList())) {
-                Object value = ctx.read(path);
-                ctx.set(path, replaceWithMask(value.toString(), MASK_REPLACEMENT_CHAR.charAt(0), expression));
-            }
+    private static Object maskValue(Object value, String expression) {
+        if (value == null) return null;
+        if (value instanceof String || value instanceof Integer) {
+            return replaceWithMask(value.toString(), MASK_REPLACEMENT_CHAR.charAt(0), expression);
         }
+        if (value instanceof List<?> values) {
+            List<Object> masked = new ArrayList<>(values.size());
+            for (Object element : values) {
+                masked.add(maskValue(element, expression));
+            }
+            return masked;
+        }
+        // Never return a matched object or reveal its contents through a partial regex.
+        return MASK_REPLACEMENT_CHAR;
     }
 
     @SuppressWarnings("unchecked")
