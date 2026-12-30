@@ -18,6 +18,8 @@ regex:
   responseCookies:
     sensitiveData: "(.*)"
 json:
+  root:
+    "$": "(.*)"
   requestBody:
     "$.*.email": "(.*)"
     "$.product[*].item[*].name": "(.*)"
