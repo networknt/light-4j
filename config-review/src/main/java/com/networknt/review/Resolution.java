@@ -24,12 +24,14 @@ final class Resolution {
     private static final class Reads {
         private final Set<String> placeholders = new HashSet<>();
         private final Set<String> fileKeys = new HashSet<>();
+        private final List<Reads> dependencies = new ArrayList<>();
         private String origin;
         private int missingIndex = -1;
 
         void include(Reads other) {
             placeholders.addAll(other.placeholders);
             fileKeys.addAll(other.fileKeys);
+            dependencies.addAll(other.dependencies);
         }
     }
 
@@ -38,22 +40,26 @@ final class Resolution {
     private final Map<String, String> sources;
     private final List<ReviewReport.Finding> findings;
     private final Map<Map<?, ?>, Map<Object, Reads>> origins = new IdentityHashMap<>();
+    private final Set<Reads> visited = new HashSet<>();
     private final Set<String> consumed = new HashSet<>();
     private final Set<String> placeholders = new HashSet<>();
     private final List<?> exclusions;
     private final String order;
+    private final boolean configPresent;
     private final boolean convert;
     private final boolean allowEmpty;
     private int remaining = 4 * Documents.LIMIT;
     private int nodes = 50_000;
 
-    Resolution(int order, Map<String, Object> config, Map<String, Object> values,
+    Resolution(int order, Sources.Document settings, Map<String, Object> values,
                Map<String, Object> env, Map<String, String> sources, List<ReviewReport.Finding> findings) {
         this.order = Integer.toString(order);
         this.env = env;
         this.sources = sources;
         this.findings = findings;
         this.values = new LinkedHashMap<>(values);
+        configPresent = settings.present();
+        var config = settings.fields();
         exclusions = (List<?>) Objects.requireNonNullElse(config.get("exclusionConfigFileList"), List.of());
         convert = (boolean) Objects.requireNonNullElse(config.get("convertEnvVars"), true);
         allowEmpty = (boolean) Objects.requireNonNullElse(config.get("allowDefaultValueEmpty"), false);
@@ -89,6 +95,8 @@ final class Resolution {
         Map<Object, Object> map = (Map<Object, Object>) input;
         var renamed = new LinkedHashMap<Object, Object>();
         var metadata = new LinkedHashMap<Object, Reads>();
+        // Publish each entry's reads only after its substitution, in the same order as its value.
+        origins.put(map, metadata);
         for (var entry : map.entrySet()) {
             if (!(entry.getKey() instanceof String raw)) continue;
             var reads = new Reads();
@@ -104,7 +112,6 @@ final class Resolution {
             rename(map, renamed);
             rename(metadata, renamed);
         }
-        origins.put(map, metadata);
         metadata.values().forEach(parent::include);
     }
 
@@ -127,17 +134,25 @@ final class Resolution {
     }
 
     private Object lookup(String key, Reads reads) {
-        if (--nodes < 0) throw new IllegalArgumentException();
+        // ConfigInjection consults config on every lookup, even with values-only injection.
+        if (!configPresent || --nodes < 0) throw new IllegalArgumentException();
         reads.placeholders.add(key);
         Object file = values.get(key);
         Object supplied = env.get(convert ? ConfigSubstitution.environmentName(key) : key);
-        boolean useEnv = ConfigSubstitution.preferEnvironment(order, supplied, file);
+        boolean useEnv = supplied != null && ConfigSubstitution.preferEnvironment(order, supplied, file);
         Object value = useEnv ? supplied : file;
         if (value == null && !values.containsKey(key) && !env.containsKey(key)) {
             return ConfigSubstitution.Missing.VALUE;
         }
-        if (!useEnv) reads.fileKeys.add(key);
-        reads.origin = useEnv ? "environment" : sources.get(VALUES_FILE);
+        if (useEnv || !values.containsKey(key)) {
+            reads.origin = "environment";
+        } else {
+            reads.origin = sources.get(VALUES_FILE);
+            reads.fileKeys.add(key);
+            // A forward reference reads the raw scalar. Later substitutions cannot change that read.
+            Reads dependency = origins.get(values).get(key);
+            if (dependency != null) reads.dependencies.add(dependency);
+        }
         if (value instanceof String str) {
             spend(str);
             if (encrypted(str)) return Unknown.VALUE;
@@ -162,6 +177,9 @@ final class Resolution {
         try {
             Object value = ConfigSubstitution.expand(text, key -> lookup(key, reads), () -> allowEmpty);
             return value instanceof String s && encrypted(s) ? Unknown.VALUE : value;
+        } catch (IndexOutOfBoundsException _) {
+            // Matcher.appendReplacement rejects invalid group references. Never echo its input.
+            throw new IllegalArgumentException("Invalid placeholder replacement");
         } catch (ConfigException _) {
             reads.missingIndex = findings.size();
             findings.add(new ReviewReport.Finding("CFG002", "error", name, sources.get(name), "", "",
@@ -185,11 +203,10 @@ final class Resolution {
         pending.add(root);
         while (!pending.isEmpty()) {
             Reads reads = pending.removeFirst();
+            if (!visited.add(reads)) continue;
             placeholders.addAll(reads.placeholders);
-            for (String fileKey : reads.fileKeys) {
-                Reads dependency = origins.get(values).get(fileKey);
-                if (consumed.add(fileKey) && dependency != null) pending.add(dependency);
-            }
+            consumed.addAll(reads.fileKeys);
+            pending.addAll(reads.dependencies);
         }
     }
 

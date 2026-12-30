@@ -38,7 +38,11 @@ final class Sources {
         });
     }
 
-    Optional<Map<String, Object>> load(String name) {
+    // An absent document and an explicit {} have different injection semantics.
+    // Optional.empty() from load indicates a reported read or parse failure.
+    record Document(Map<String, Object> fields, boolean present) {}
+
+    Optional<Document> load(String name) {
         String source = name;
         try {
             var candidates = new ArrayList<Candidate>();
@@ -52,14 +56,14 @@ final class Sources {
                 if (extension.equals(skippedExtension)) continue;
                 // An empty document skips this entire extension, including lower-priority locations.
                 skippedExtension = extension;
-                var data = Documents.yaml(candidate.read());
+                var data = Documents.yaml(candidate.read(), name.equals("values"));
                 if (data.isPresent()) {
                     selected.put(name, source);
                     shadowed(name, candidates, candidate);
-                    return data;
+                    return Optional.of(new Document(data.get(), true));
                 }
             }
-            return Optional.of(Map.of());
+            return Optional.of(new Document(Map.of(), false));
         } catch (IOException | RuntimeException e) {
             findings.add(new ReviewReport.Finding("CFG001", "error", name, source, Documents.location(e), "",
                     "Cannot read a configuration mapping.", "Check file syntax, size and local file type."));
