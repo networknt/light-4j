@@ -65,7 +65,8 @@ public class ConfigInjection {
     private static final Map<String, Object> exclusionMap = Config.getInstance().getJsonMapConfig(SCALABLE_CONFIG);
 
     // Define the injection pattern which represents the injection points
-    private static final Pattern pattern = Pattern.compile("\\$\\{(.*?)\\}");
+    // Consume an empty object default inside the placeholder so string overrides do not retain a trailing brace.
+    private static final Pattern pattern = Pattern.compile("\\$\\{(.*?(?::\\{\\})?)\\}");
 
     private static final String[] trueArray = {"y", "Y", "yes", "Yes", "YES", "true", "True", "TRUE", "on", "On", "ON"};
     private static final String[] falseArray = {"n", "N", "no", "No", "NO", "false", "False", "FALSE", "off", "Off", "OFF"};

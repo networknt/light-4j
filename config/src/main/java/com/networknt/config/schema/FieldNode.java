@@ -61,6 +61,9 @@ public class FieldNode {
     List<Map<String, Object>> examples;
 
     @JsonProperty
+    boolean required = true;
+
+    @JsonProperty
     List<String> requiredProperties;
 
     @JsonProperty
@@ -172,6 +175,11 @@ public class FieldNode {
     @JsonIgnore
     public List<Map<String, Object>> getExamples() {
         return examples == null ? List.of() : examples;
+    }
+
+    @JsonIgnore
+    public boolean isRequired() {
+        return required;
     }
 
     @JsonIgnore
@@ -345,6 +353,11 @@ public class FieldNode {
                 }
             }
             this.node.examples = List.copyOf(parsed);
+            return this;
+        }
+
+        public Builder required(boolean required) {
+            this.node.required = required;
             return this;
         }
 
