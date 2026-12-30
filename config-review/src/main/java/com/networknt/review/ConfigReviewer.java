@@ -77,9 +77,16 @@ public final class ConfigReviewer {
         if (config.isEmpty() || values.isEmpty() || startup.isEmpty()) return;
         try {
             resolution = new Resolution(request.injectionOrder(), config.get(), values.get().fields(), env, sources, findings);
-        } catch (RuntimeException _) {
-            finding(INVALID_INPUT, ERROR, CONFIG, "", "Invalid injection settings or values structure.",
-                    "Check config and values types, keys and expansion limits.");
+        } catch (ClassCastException _) {
+            finding(INVALID_INPUT, ERROR, CONFIG, "", "Invalid injection settings.",
+                    "Check the types of the injection flags and exclusion list.");
+            return;
+        }
+        try {
+            resolution.expandValues();
+        } catch (IllegalArgumentException _) {
+            finding(INVALID_INPUT, ERROR, VALUES, "", "Cannot expand values.",
+                    "Check placeholders, injected keys and expansion limits.");
             return;
         }
         checkStartup(config.get().fields(), startup.get().fields(), env);

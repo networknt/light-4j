@@ -22,11 +22,17 @@ final class Resolution {
     // Keep provenance separate from the plain maps passed to Jackson. Only a winning field
     // in a selected section makes its dependencies reachable.
     private static final class Reads {
+        // An entry keeps its original key even if key injection moves it over another entry.
+        private final String originalKey;
         private final Set<String> placeholders = new HashSet<>();
         private final Set<String> fileKeys = new HashSet<>();
         private final List<Reads> dependencies = new ArrayList<>();
         private String origin;
         private int missingIndex = -1;
+
+        Reads(String originalKey) {
+            this.originalKey = originalKey;
+        }
 
         void include(Reads other) {
             placeholders.addAll(other.placeholders);
@@ -63,14 +69,17 @@ final class Resolution {
         exclusions = (List<?>) Objects.requireNonNullElse(config.get("exclusionConfigFileList"), List.of());
         convert = (boolean) Objects.requireNonNullElse(config.get("convertEnvVars"), true);
         allowEmpty = (boolean) Objects.requireNonNullElse(config.get("allowDefaultValueEmpty"), false);
-        expand(VALUES_FILE, this.values, new Reads(), 0);
-        if (origins.get(this.values).containsKey(Unknown.VALUE)) throw new IllegalArgumentException();
+    }
+
+    void expandValues() {
+        expand(VALUES_FILE, values, new Reads(VALUES_FILE), 0);
+        if (origins.get(values).containsKey(Unknown.VALUE)) throw new IllegalArgumentException();
     }
 
     /** Expand original nodes only. A map returned by a placeholder was already processed in values. */
     Map<String, Object> template(String name, Map<String, Object> input) {
         var result = new LinkedHashMap<>(input);
-        expand(name, result, new Reads(), 0);
+        expand(name, result, new Reads(name), 0);
         return result;
     }
 
@@ -94,14 +103,15 @@ final class Resolution {
     private void expandMapping(String name, Map<?, ?> input, Reads parent, int depth) {
         Map<Object, Object> map = (Map<Object, Object>) input;
         var renamed = new LinkedHashMap<Object, Object>();
-        var metadata = new LinkedHashMap<Object, Reads>();
-        // Publish each entry's reads only after its substitution, in the same order as its value.
-        origins.put(map, metadata);
+        // The loader revisits aliased maps. A second pass can expand another placeholder,
+        // but it must retain the reads that produced the current value.
+        var metadata = origins.computeIfAbsent(map, _ -> new LinkedHashMap<>());
         for (var entry : map.entrySet()) {
             if (!(entry.getKey() instanceof String raw)) continue;
-            var reads = new Reads();
+            var reads = metadata.get(raw);
+            if (reads == null) reads = new Reads(raw);
             Object resolved = expand(name, entry.getValue(), reads, depth + 1);
-            var keyReads = new Reads();
+            var keyReads = new Reads(raw);
             Object key = scalar(name, raw, keyReads);
             reads.include(keyReads);
             if (!raw.equals(key)) renamed.put(raw, validatedKey(key));
@@ -112,7 +122,7 @@ final class Resolution {
             rename(map, renamed);
             rename(metadata, renamed);
         }
-        metadata.values().forEach(parent::include);
+        parent.dependencies.addAll(metadata.values());
     }
 
     private static Object validatedKey(Object key) {
@@ -148,9 +158,10 @@ final class Resolution {
             reads.origin = "environment";
         } else {
             reads.origin = sources.get(VALUES_FILE);
-            reads.fileKeys.add(key);
-            // A forward reference reads the raw scalar. Later substitutions cannot change that read.
+            // Forward references see the raw entry. After renaming, the same lookup can
+            // refer to a different entry with a different original key.
             Reads dependency = origins.get(values).get(key);
+            reads.fileKeys.add(dependency == null ? key : dependency.originalKey);
             if (dependency != null) reads.dependencies.add(dependency);
         }
         if (value instanceof String str) {
@@ -216,7 +227,7 @@ final class Resolution {
 
     Set<String> unused() {
         var unused = new HashSet<>(values.keySet());
-        unused.removeAll(consumed);
+        unused.removeIf(key -> consumed.contains(origins.get(values).get(key).originalKey));
         return unused;
     }
 }
