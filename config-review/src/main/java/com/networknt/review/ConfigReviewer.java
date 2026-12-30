@@ -18,7 +18,8 @@ import static com.networknt.review.Resolution.Unknown.VALUE;
 public final class ConfigReviewer {
     private static final String SERVER = "server";
     private static final String CLIENT = "client";
-    private static final String CLIENT_REQUEST = "client.request";
+    private static final String REQUEST_SECTION = "request";
+    private static final String CLIENT_REQUEST = CLIENT + "." + REQUEST_SECTION;
     private static final String STARTUP = "startup";
     private static final String LOADER = "configLoaderClass";
     private static final String VALUES = "values";
@@ -100,12 +101,12 @@ public final class ConfigReviewer {
             if (name.equals(SERVER)) {
                 server(resolved, schema);
             } else {
-                if (!(resolved.get("request") instanceof Map<?, ?> section)) {
+                if (!(resolved.get(REQUEST_SECTION) instanceof Map<?, ?> section)) {
                     incomplete(CLIENT, CLIENT_REQUEST, "No usable request mapping. Client checks skipped.");
                     return;
                 }
                 if (opaqueKey(CLIENT, section)) return;
-                resolution.select(resolved, "request", CLIENT_REQUEST);
+                resolution.select(resolved, REQUEST_SECTION, CLIENT_REQUEST);
                 client(Documents.mapping(section), schema);
             }
             reviewed.put(name, schema.keySet());
@@ -137,7 +138,7 @@ public final class ConfigReviewer {
             var schema = Documents.JSON.readValue(in, Map.class);
             var fields = Documents.mapping(schema.get("properties"));
             if (name.equals(CLIENT)) {
-                fields = Documents.mapping(Documents.mapping(fields.get("request")).get("properties"));
+                fields = Documents.mapping(Documents.mapping(fields.get(REQUEST_SECTION)).get("properties"));
             }
             return fields;
         }
