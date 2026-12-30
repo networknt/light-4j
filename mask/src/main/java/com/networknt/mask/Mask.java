@@ -238,10 +238,11 @@ public class Mask {
     }
 
     private static DocumentContext applyMask(String jsonPath, String expression, DocumentContext ctx) {
-        if ("$".equals(jsonPath.trim())) {
+        String path = jsonPath.trim();
+        if ("$".equals(path) || "@".equals(path)) {
             // Trigger evaluation listeners, then mask the actual root without read options
             // such as ALWAYS_RETURN_LIST. JSONPath cannot map the root in place.
-            ctx.read("$");
+            ctx.read(path);
             Object masked = maskValue(ctx.json(), expression);
             return JsonPath.using(ctx.configuration()).parse(masked);
         }

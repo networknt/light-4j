@@ -131,22 +131,25 @@ public class MaskTest {
         Assertions.assertEquals("123", contact.get("phone"));
     }
 
-    @Test
-    void masksRootObjectWithDynamicRule() {
-        Assertions.assertEquals("\"*\"", Mask.maskJson("{\"id\":123}", Map.of("$", "(.*)")));
+    @ParameterizedTest
+    @ValueSource(strings = {"$", "@", " @ "})
+    void masksRootObjectWithDynamicRule(String path) {
+        Assertions.assertEquals("\"*\"", Mask.maskJson("{\"id\":123}", Map.of(path, "(.*)")));
     }
 
-    @Test
-    void masksRootObjectWithConfiguredRule() {
-        Assertions.assertEquals("\"*\"", Mask.maskJson("{\"id\":123}", "root"));
+    @ParameterizedTest
+    @ValueSource(strings = {"root", "rootAlias", "paddedRootAlias"})
+    void masksRootObjectWithConfiguredRule(String key) {
+        Assertions.assertEquals("\"*\"", Mask.maskJson("{\"id\":123}", key));
     }
 
-    @Test
-    void rootRuleHonorsListenersAndPreservesDocumentShape() {
+    @ParameterizedTest
+    @ValueSource(strings = {"$", "@", " @ "})
+    void rootRuleHonorsListenersAndPreservesDocumentShape(String path) {
         Configuration config = Configuration.defaultConfiguration()
                 .jsonProvider(new JsonSmartJsonProvider())
                 .addOptions(Option.ALWAYS_RETURN_LIST);
-        Map<String, String> rootRule = Map.of("$", "(.*)");
+        Map<String, String> rootRule = Map.of(path, "(.*)");
         DocumentContext ctx = JsonPath.using(config).parse("{\"id\":123}");
         Assertions.assertEquals("\"*\"", Mask.maskJson(ctx, rootRule));
 
