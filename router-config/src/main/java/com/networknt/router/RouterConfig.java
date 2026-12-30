@@ -228,6 +228,10 @@ public class RouterConfig {
     @MapField(
             configFieldName = PATH_PREFIX_MAX_CONNECTION_RETRIES,
             externalizedKeyName = PATH_PREFIX_MAX_CONNECTION_RETRIES,
+            defaultValue = "{}",
+            required = false,
+            keyPattern = "^/",
+            valueMinimum = 0,
             description = "Longest matching path segment prefix overrides global and target retries. Zero disables retries.",
             valueType = Integer.class
     )

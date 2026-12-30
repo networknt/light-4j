@@ -30,7 +30,7 @@ reuseXForwarded: ${proxy.reuseXForwarded:false}
 # Max Connection Retries.
 maxConnectionRetries: ${proxy.maxConnectionRetries:3}
 # Longest matching path segment prefix overrides global and target retries. Zero disables retries.
-pathPrefixMaxConnectionRetries: ${proxy.pathPrefixMaxConnectionRetries:}
+pathPrefixMaxConnectionRetries: ${proxy.pathPrefixMaxConnectionRetries:{}}
 # The max queue size for the requests if there is no connection to the downstream API in the connection pool.
 # The default value is 0 that means there is queued requests. As we have maxConnectionRetries, there is no
 # need to use the request queue to increase the memory usage. It should only be used when you see 503 errors

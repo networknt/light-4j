@@ -156,7 +156,9 @@ public class JsonSchemaGenerator extends Generator {
 
         if (!annotatedField.getExamples().isEmpty())
             props.put("examples", annotatedField.getExamples());
+        annotatedField.getPattern().ifPresent(pattern -> props.put("propertyNames", Map.of(PATTERN_KEY, pattern)));
         var additionalProps = buildNestedJsonProperties(annotatedField);
+        annotatedField.getMinInteger().ifPresent(minimum -> additionalProps.put(MINIMUM_KEY, minimum));
         if (!annotatedField.getRequiredProperties().isEmpty())
             additionalProps.put(REQUIRED_KEY, annotatedField.getRequiredProperties());
         props.put(ADDITIONAL_PROPERTIES_KEY, additionalProps);
@@ -288,10 +290,13 @@ public class JsonSchemaGenerator extends Generator {
         schemaMap.put(TYPE_KEY, FieldType.OBJECT.toString());
         annotatedField.getChildren().ifPresent(nodes -> {
             List<String> required = nodes.stream()
+                    .filter(FieldNode::isRequired)
                     .map(FieldNode::getConfigFieldName)
                     .collect(Collectors.toList());
             if (!required.isEmpty()) {
                 schemaMap.put(REQUIRED_KEY, required);
+            }
+            if (!nodes.isEmpty()) {
                 schemaMap.put(PROPERTIES_KEY, this.convertConfigRoot(annotatedField));
             }
         });
