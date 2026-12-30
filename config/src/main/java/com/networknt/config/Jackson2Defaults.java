@@ -16,6 +16,7 @@
 
 package com.networknt.config;
 
+import tools.jackson.databind.cfg.DateTimeFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Compatibility facade for the lightweight shared Jackson policy. */
@@ -24,6 +25,11 @@ public final class Jackson2Defaults {
 
     public static JsonMapper mapper() {
         return com.networknt.jackson.JacksonDefaults.mapper();
+    }
+
+    /** Independent mapper for configuration binding without initializing Config or its providers. */
+    public static JsonMapper newConfigMapper() {
+        return builder().disable(DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS).build();
     }
 
     public static JsonMapper.Builder builder() {

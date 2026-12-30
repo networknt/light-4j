@@ -151,6 +151,7 @@
         <module>security</module>
         <module>security-config</module>
         <module>client-config</module>
+        <module>config-review</module>
         <module>client</module>
         <module>audit</module>
         <module>audit-config</module>
