@@ -203,6 +203,13 @@ class ConfigReviewerTest {
     }
 
     @Test
+    void emptyPolicyIsAnInputError() throws IOException {
+        Path policy = write("policy.yml", "# no policy");
+        assertThrows(IllegalArgumentException.class, () -> Documents.threshold(policy));
+        cli(2, "--format", "json", "--modules", "client.request", "--policy", policy.toString());
+    }
+
+    @Test
     void invalidInvocationAndDeterministicJson() throws IOException {
         String[] args = {"--format", "json", "--modules", "server"};
         assertEquals(cli(0, args), cli(0, args));

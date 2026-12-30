@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Optional;
 
 /** Data-only readers. Do not call Config.getInstance() or initialize application providers. */
 final class Documents {
@@ -45,11 +46,10 @@ final class Documents {
         return "";
     }
 
-    static Map<String, Object> yaml(byte[] data) {
+    static Optional<Map<String, Object>> yaml(byte[] data) {
         LoaderOptions options = new LoaderOptions();
         Object root = new Yaml(new SafeConstructor(options)).load(new java.io.ByteArrayInputStream(data));
-        if (root == null) return null;
-        return mapping(root);
+        return Optional.ofNullable(root).map(Documents::mapping);
     }
 
     @SuppressWarnings("unchecked")
@@ -71,7 +71,7 @@ final class Documents {
 
     static int threshold(Path file) throws IOException {
         if (file == null) return 0;
-        var policy = yaml(read(file));
+        var policy = yaml(read(file)).orElseThrow(() -> new IllegalArgumentException("Empty review policy"));
         var rules = mapping(policy.get("rules"));
         var rule = mapping(rules.get("CLI101"));
         if (policy.size() != 3 || !Integer.valueOf(1).equals(policy.get("version"))

@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.stream.Stream;
 
 /** A local, ordered view of the standard file loader's search locations. */
@@ -37,7 +38,7 @@ final class Sources {
         });
     }
 
-    Map<String, Object> load(String name) {
+    Optional<Map<String, Object>> load(String name) {
         String source = name;
         try {
             var candidates = new ArrayList<Candidate>();
@@ -49,26 +50,30 @@ final class Sources {
                 source = candidate.label();
                 String extension = source.substring(source.lastIndexOf('.'));
                 if (extension.equals(skippedExtension)) continue;
+                // An empty document skips this entire extension, including lower-priority locations.
+                skippedExtension = extension;
                 var data = Documents.yaml(candidate.read());
-                if (data == null) {
-                    skippedExtension = extension;
-                    continue;
+                if (data.isPresent()) {
+                    selected.put(name, source);
+                    shadowed(name, candidates, candidate);
+                    return data;
                 }
-                selected.put(name, source);
-                for (Candidate other : candidates) {
-                    if (other.file() != null && other != candidate) {
-                        findings.add(new ReviewReport.Finding("CFG101", "warning", name,
-                                other.label(), "", source, "File is shadowed by loader precedence.",
-                                "Edit the selected file or its referenced overrides."));
-                    }
-                }
-                return data;
             }
-            return Map.of();
+            return Optional.of(Map.of());
         } catch (IOException | RuntimeException e) {
             findings.add(new ReviewReport.Finding("CFG001", "error", name, source, Documents.location(e), "",
                     "Cannot read a configuration mapping.", "Check file syntax, size and local file type."));
-            return null;
+            return Optional.empty();
+        }
+    }
+
+    private void shadowed(String name, List<Candidate> candidates, Candidate selectedFile) {
+        for (Candidate other : candidates) {
+            if (other.file() != null && other != selectedFile) {
+                findings.add(new ReviewReport.Finding("CFG101", "warning", name,
+                        other.label(), "", selectedFile.label(), "File is shadowed by loader precedence.",
+                        "Edit the selected file or its referenced overrides."));
+            }
         }
     }
 

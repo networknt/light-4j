@@ -55,8 +55,11 @@ public abstract class Config {
     /** Constant for the configuration directory property name */
     public static final String LIGHT_4J_CONFIG_DIR = "light-4j-config-dir";
 
+    private static final String CONFIG_EXT_YML = ".yml";
+    private static final String CONFIG_EXT_YAML = ".yaml";
+    private static final String CONFIG_EXT_JSON = ".json";
     /** Each extension is searched across all locations before trying the next extension. */
-    public static final List<String> FILE_EXTENSIONS = List.of(".yml", ".yaml", ".json");
+    public static final List<String> FILE_EXTENSIONS = List.of(CONFIG_EXT_YML, CONFIG_EXT_YAML, CONFIG_EXT_JSON);
 
     /** Default constructor for Config */
     protected Config() {
@@ -144,9 +147,6 @@ public abstract class Config {
 
     private static abstract class AbstractConfigImpl extends Config {
         static final String CONFIG_NAME = "config";
-        static final String CONFIG_EXT_JSON = ".json";
-        static final String CONFIG_EXT_YAML = ".yaml";
-        static final String CONFIG_EXT_YML = ".yml";
         static final Logger logger = LoggerFactory.getLogger(NoneDecryptedConfigImpl.class);
         public final String[] EXTERNALIZED_PROPERTY_DIR = System.getProperty(LIGHT_4J_CONFIG_DIR, "").split(File.pathSeparator);
         private volatile ConfigLoader configLoader;

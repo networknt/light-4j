@@ -11,11 +11,20 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.Optional;
 
 import static com.networknt.review.Resolution.Unknown.VALUE;
 
 /** Reviews only the local snapshot described by the request. Each call has independent state. */
 public final class ConfigReviewer {
+    private static final String SERVER = "server";
+    private static final String CLIENT = "client";
+    private static final String CLIENT_REQUEST = "client.request";
+    private static final String VALUES = "values";
+    private static final String INVALID_INPUT = "CFG001";
+    private static final String WARNING = "warning";
+    private static final String ERROR = "error";
+
     private final ReviewRequest request;
     private final Map<String, String> sources = new HashMap<>();
     private final List<ReviewReport.Finding> findings = new ArrayList<>();
@@ -27,7 +36,7 @@ public final class ConfigReviewer {
         this.request = request;
         files = new Sources(request, sources, findings);
         threshold = Documents.threshold(request.policy());
-        if (threshold > 0 && !request.modules().contains("client.request")) {
+        if (threshold > 0 && !request.modules().contains(CLIENT_REQUEST)) {
             throw new IllegalArgumentException("Client policy requires client.request");
         }
     }
@@ -45,13 +54,13 @@ public final class ConfigReviewer {
             var reviewer = new ConfigReviewer(request);
             reviewer.check(Documents.environment(request.envFile()));
             return reviewer.report(version);
-        } catch (RuntimeException | IOException failure) {
+        } catch (RuntimeException | IOException _) {
             throw new IOException("Cannot review these inputs. Check the selected files and policy.");
         }
     }
 
     private ReviewReport report(String version) {
-        boolean partial = findings.stream().anyMatch(f -> f.id().equals("COV001") || f.id().equals("CFG001")
+        boolean partial = findings.stream().anyMatch(f -> f.id().equals("COV001") || f.id().equals(INVALID_INPUT)
                 || f.id().equals("CFG002"));
         return new ReviewReport(1, version, List.copyOf(request.modules()), request.injectionOrder(),
                 request.envFile() == null ? "empty" : "file", threshold > 0 ? 1 : 0,
@@ -60,32 +69,32 @@ public final class ConfigReviewer {
 
     private void check(Map<String, Object> env) throws IOException {
         var config = files.load("config");
-        var values = files.load("values");
+        var values = files.load(VALUES);
         var startup = files.load("startup");
-        if (config == null || values == null || startup == null) return;
-        if (config.get("configLoaderClass") != null || startup.get("configLoaderClass") != null
+        if (config.isEmpty() || values.isEmpty() || startup.isEmpty()) return;
+        if (config.get().get("configLoaderClass") != null || startup.get().get("configLoaderClass") != null
                 || env.containsKey("light-config-server-uri") || env.containsKey("LIGHT-CONFIG-SERVER-URI")
                 || env.containsKey("LIGHT_CONFIG_SERVER_URI")) {
             incomplete("startup", "", "Custom or remote loading is outside the local snapshot.");
         }
         try {
-            resolution = new Resolution(request.injectionOrder(), config, values, env, sources, findings);
-        } catch (RuntimeException e) {
-            finding("CFG001", "error", "config", "", "Invalid injection settings or values structure.",
+            resolution = new Resolution(request.injectionOrder(), config.get(), values.get(), env, sources, findings);
+        } catch (RuntimeException _) {
+            finding(INVALID_INPUT, ERROR, "config", "", "Invalid injection settings or values structure.",
                     "Check config and values types, keys and expansion limits.");
             return;
         }
         for (String module : request.modules().stream().sorted().toList()) {
-            String name = module.equals("server") ? "server" : "client";
+            String name = module.equals(SERVER) ? SERVER : CLIENT;
             var template = files.load(name);
-            if (template == null) continue;
+            if (template.isEmpty()) continue;
             var schema = schema(name);
             try {
-                if (name.equals("server")) server(template, schema);
-                else client(template, schema);
+                if (name.equals(SERVER)) server(template.get(), schema);
+                else client(template.get(), schema);
                 unused(name, schema.keySet());
-            } catch (IllegalArgumentException e) {
-                finding("CFG001", "error", name, "", "Invalid mapping or expansion limit reached.",
+            } catch (IllegalArgumentException _) {
+                finding(INVALID_INPUT, ERROR, name, "", "Invalid mapping or expansion limit reached.",
                         "Check injected keys, mapping types and input size.");
             }
         }
@@ -96,7 +105,7 @@ public final class ConfigReviewer {
         try (var in = Documents.stock(name + "-schema.json")) {
             var schema = Documents.JSON.readValue(in, Map.class);
             var fields = Documents.mapping(schema.get("properties"));
-            if (name.equals("client")) {
+            if (name.equals(CLIENT)) {
                 fields = Documents.mapping(Documents.mapping(fields.get("request")).get("properties"));
             }
             return fields;
@@ -105,7 +114,7 @@ public final class ConfigReviewer {
 
     private void finding(String id, String severity, String name, String path, String reason, String action) {
         findings.add(new ReviewReport.Finding(id, severity, name,
-                name.equals("values") ? sources.getOrDefault(name, name)
+                name.equals(VALUES) ? sources.getOrDefault(name, name)
                         : sources.getOrDefault(path, sources.getOrDefault(name, name)), path, "", reason, action));
     }
 
@@ -113,19 +122,19 @@ public final class ConfigReviewer {
         finding("COV001", "info", name, path, reason, "Verify the affected settings separately.");
     }
 
-    private Map<String, Object> keys(String name, Map<String, Object> raw) {
+    private Optional<Map<String, Object>> keys(String name, Map<String, Object> raw) {
         var fields = new LinkedHashMap<String, Object>();
         var injected = new LinkedHashMap<String, Object>();
         for (var entry : raw.entrySet()) {
             String key = resolution.key(name, entry.getKey());
             if (key == null) {
                 incomplete(name, "", "An opaque key prevents checking this section.");
-                return null;
+                return Optional.empty();
             }
             (key.equals(entry.getKey()) ? fields : injected).put(key, entry.getValue());
         }
         fields.putAll(injected);
-        return fields;
+        return Optional.of(fields);
     }
 
     private Map<String, Object> fields(String name, Map<String, Object> input, Map<String, Object> schema) {
@@ -135,7 +144,7 @@ public final class ConfigReviewer {
             index++;
             String key = entry.getKey();
             if (!schema.containsKey(key)) {
-                finding("CFG102", "warning", name, prefix(name) + "[entry " + index + "]",
+                finding("CFG102", WARNING, name, prefix(name) + "[entry " + index + "]",
                         "Field is outside the supported section schema.", "Check the spelling against the selected release.");
                 continue;
             }
@@ -143,7 +152,7 @@ public final class ConfigReviewer {
             Object value = resolution.field(name, path, entry.getValue());
             if (value == VALUE) {
                 incomplete(name, path, "Value unavailable. Dependent checks skipped.");
-            } else if (value != null && name.equals("server")) {
+            } else if (value != null && name.equals(SERVER)) {
                 String type = (String) Documents.mapping(schema.get(key)).get("type");
                 value = serverValue(key, type, value);
             }
@@ -158,34 +167,34 @@ public final class ConfigReviewer {
             return switch (type) {
                 case "integer" -> Config.loadIntegerValue(key, value);
                 case "boolean" -> Config.loadBooleanValue(key, value);
-                default -> (String) value;
+                default -> String.class.cast(value);
             };
-        } catch (RuntimeException e) {
-            finding("CFG001", "error", "server", "server." + key,
+        } catch (RuntimeException _) {
+            finding(INVALID_INPUT, ERROR, SERVER, "server." + key,
                     "Field cannot bind as " + type + ".", "Correct the field or its override.");
             return VALUE;
         }
     }
 
     private void server(Map<String, Object> template, Map<String, Object> schema) {
-        var keys = keys("server", template);
-        if (keys == null) return;
-        var fields = fields("server", keys, schema);
+        var keys = keys(SERVER, template);
+        if (keys.isEmpty()) return;
+        var fields = fields(SERVER, keys.get(), schema);
         if (disabled(fields.get("enableHttp")) && disabled(fields.get("enableHttps"))) {
-            finding("SRV001", "error", "server", "server.enableHttp",
+            finding("SRV001", ERROR, SERVER, "server.enableHttp",
                     "Both HTTP and HTTPS listeners are disabled.", "Enable at least one listener.");
         }
         if (Boolean.TRUE.equals(fields.get("dynamicPort")) && fields.get("minPort") != VALUE
                 && fields.get("maxPort") != VALUE && number(fields, "minPort") > number(fields, "maxPort")) {
-            finding("SRV001", "error", "server", "server.minPort",
+            finding("SRV001", ERROR, SERVER, "server.minPort",
                     "Dynamic port range is reversed.", "Set minPort at or below maxPort.");
         }
         if (fields.get("workerThreads") instanceof Integer workers && workers <= 0) {
-            finding("SRV101", "warning", "server", "server.workerThreads",
+            finding("SRV101", WARNING, SERVER, "server.workerThreads",
                     "The server resets this worker count to 200.", "Specify a positive count or omit the setting.");
         }
         if (Boolean.TRUE.equals(fields.get("enableHttp2")) && number(fields, "readTimeout") > 0) {
-            finding("SRV102", "warning", "server", "server.readTimeout",
+            finding("SRV102", WARNING, SERVER, "server.readTimeout",
                     "Read timeout applies to the entire HTTP/2 connection.", "Allow for streaming gaps and idle periods.");
         }
     }
@@ -199,23 +208,23 @@ public final class ConfigReviewer {
     }
 
     private void client(Map<String, Object> template, Map<String, Object> schema) {
-        var root = keys("client", template);
-        if (root == null) return;
-        Object section = resolution.field("client", "client.request", root.get("request"));
+        var root = keys(CLIENT, template);
+        if (root.isEmpty()) return;
+        Object section = resolution.field(CLIENT, CLIENT_REQUEST, root.get().get("request"));
         if (!(section instanceof Map<?, ?>)) {
-            incomplete("client", "client.request", "No usable request mapping. Client checks skipped.");
+            incomplete(CLIENT, CLIENT_REQUEST, "No usable request mapping. Client checks skipped.");
             return;
         }
-        var requestKeys = keys("client", Documents.mapping(section));
-        if (requestKeys == null) return;
-        var fields = fields("client", requestKeys, schema);
+        var requestKeys = keys(CLIENT, Documents.mapping(section));
+        if (requestKeys.isEmpty()) return;
+        var fields = fields(CLIENT, requestKeys.get(), schema);
         boolean unknown = fields.get("timeout") == VALUE || fields.get("maxRequestRetry") == VALUE;
         fields.values().removeIf(v -> v == VALUE);
         RequestConfig bound;
         try {
             bound = Documents.JSON.convertValue(fields, RequestConfig.class);
-        } catch (RuntimeException e) {
-            finding("CFG001", "error", "client", "client.request",
+        } catch (RuntimeException _) {
+            finding(INVALID_INPUT, ERROR, CLIENT, CLIENT_REQUEST,
                     "Cannot bind the request settings.", "Check request field types and overrides.");
             return;
         }
@@ -223,16 +232,16 @@ public final class ConfigReviewer {
         Integer timeout = bound.getTimeout();
         Integer attempts = bound.getMaxRequestRetry();
         if (timeout == null || attempts == null || timeout <= 0 || attempts <= 0) {
-            incomplete("client", "client.request", "Retry policy needs positive timeout and attempt settings.");
+            incomplete(CLIENT, CLIENT_REQUEST, "Retry policy needs positive timeout and attempt settings.");
         } else if (timeout < threshold && attempts > 1) {
-            finding("CLI101", "warning", "client", "client.request.timeout",
+            finding("CLI101", WARNING, CLIENT, "client.request.timeout",
                     "Request timeout is below policy and the JDK wrapper permits multiple attempts.",
                     "Check replay safety, increase the timeout or use one attempt.");
         }
     }
 
     private static String prefix(String name) {
-        return name.equals("server") ? "server" : "client.request";
+        return name.equals(SERVER) ? SERVER : CLIENT_REQUEST;
     }
 
     private void unused(String name, Set<String> fields) {
@@ -243,7 +252,7 @@ public final class ConfigReviewer {
             boolean referenced = resolution.references(stock);
             boolean wrongCase = referenced && unused.stream().anyMatch(stock::equalsIgnoreCase);
             if (unused.contains(stock) || unused.contains(path) || wrongCase) {
-                finding("CFG102", "warning", "values", path, "Override is unused by the selected section.",
+                finding("CFG102", WARNING, VALUES, path, "Override is unused by the selected section.",
                         referenced ? "Check the spelling and precedence of " + stock + "."
                                 : "The selected template does not reference " + stock + ".");
             }
