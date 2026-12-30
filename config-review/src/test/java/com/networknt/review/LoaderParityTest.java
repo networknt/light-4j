@@ -223,10 +223,62 @@ class LoaderParityTest {
     @Test
     void loaderDeclarationMustBeAString() throws Exception {
         write("config.yml", "configLoaderClass: false\nallowDefaultValueEmpty: true");
-        failed(compare("badLoader", "server"), "CFG001");
+        failed(compare("badType", "server"), "CFG001");
         write("config.yml", "allowDefaultValueEmpty: true");
         write("startup.yml", "configLoaderClass: ${loader:false}");
         failed(compare("booleanStartup", "server"), "CFG001");
+    }
+
+    @Test
+    void aliasedRequestRetainsTimeoutOverride() throws Exception {
+        write("values.yml", "client.timeout: 170");
+        write("client.yml", "defaults: &defaults\n  timeout: ${client.timeout:500}\nrequest: *defaults");
+        var report = compare("aliasedTimeout", "client.request");
+        assertEquals(0, report.exitCode(true, true), report::text);
+        assertEquals("external[0]/values.yml", report.sources().get("client.request.timeout"));
+    }
+
+    @Test
+    void aliasCanExpandAnotherPlaceholderWithoutLosingTheFirstRead() throws Exception {
+        write("values.yml", "client.timeout: ${ref}\nref: ${client.maxRequestRetry}\nclient.maxRequestRetry: 170");
+        write("client.yml", "defaults: &defaults\n  timeout: ${client.timeout}\nrequest: *defaults");
+        var report = compare("aliasedTimeout", "client.request");
+        assertEquals(0, report.exitCode(true, true), report::text);
+    }
+
+    @Test
+    void referenceToReplacedEntryDoesNotConsumeWinner() throws Exception {
+        write("server.yml", "enableHttp: true\nworkerThreads: ${ref}");
+        String values = "name: server.workerThreads\nserver.workerThreads: 20\nref: ${server.workerThreads}\n'${name}': ";
+        for (int workers : List.of(30, 45)) {
+            write("values.yml", values + workers);
+            var report = compare("indirect", "server");
+            assertEquals(List.of("CFG102"), ids(report), report::text);
+            assertEquals("server.workerThreads", report.findings().getFirst().path());
+            assertEquals(1, report.exitCode(true, false));
+        }
+        write("server.yml", "enableHttp: true\nworkerThreads: ${server.workerThreads}");
+        assertTrue(compare("winningWorkers", "server").findings().isEmpty());
+    }
+
+    @Test
+    void valuesExpansionErrorIdentifiesSelectedValuesFile() throws Exception {
+        write("values.yml", "broken: ${CANARY:$a$3}");
+        var report = compare("badReplacement", "server");
+        failed(report, "CFG001");
+        var error = report.findings().getFirst();
+        assertEquals("external[0]/values.yml", error.source());
+        assertEquals("values", error.module());
+    }
+
+    @Test
+    void injectionSettingErrorStillIdentifiesConfig() throws Exception {
+        write("config.yml", "convertEnvVars: 'CANARY'\nallowDefaultValueEmpty: true");
+        var report = compare("badType", "server");
+        failed(report, "CFG001");
+        var error = report.findings().getFirst();
+        assertEquals("external[0]/config.yml", error.source());
+        assertEquals("config", error.module());
     }
 
     private static void failsLoading(Class<? extends Throwable> type) {
@@ -258,6 +310,8 @@ class LoaderParityTest {
 
     public static void main(String[] args) {
         switch (args[0]) {
+            case "aliasedTimeout" -> assertEquals(170, ClientConfig.get().getRequest().getTimeout());
+            case "winningWorkers" -> assertEquals(45, ServerConfig.load().getWorkerThreads());
             case "missingConfig" -> failsLoading(NullPointerException.class);
             case "http" -> assertTrue(ServerConfig.load().isEnableHttp());
             case "numericRoot" -> assertEquals(77, ServerConfig.load().getWorkerThreads());
@@ -269,7 +323,7 @@ class LoaderParityTest {
             case "backwardReference" -> assertEquals("20", ServerConfig.load().getServiceId());
             case "nullTimeout" -> assertNull(ClientConfig.get().getRequest().getTimeout());
             case "badReplacement" -> failsLoading(IndexOutOfBoundsException.class);
-            case "badLoader" -> failsLoading(ClassCastException.class);
+            case "badType" -> failsLoading(ClassCastException.class);
             case "booleanStartup" -> assertEquals(false, Config.getInstance().getJsonMapConfig("startup").get("configLoaderClass"));
             case "unknownClient" -> failsBinding("UnrecognizedPropertyException");
             case "badClient" -> failsBinding("InvalidFormatException");
