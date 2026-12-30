@@ -22,6 +22,7 @@ import com.jayway.jsonpath.JsonPath;
 import com.jayway.jsonpath.Option;
 import com.jayway.jsonpath.spi.json.Jackson3JsonProvider;
 import com.jayway.jsonpath.spi.json.JsonProvider;
+import com.jayway.jsonpath.spi.json.JsonSmartJsonProvider;
 import com.jayway.jsonpath.spi.mapper.Jackson3MappingProvider;
 import com.jayway.jsonpath.spi.mapper.MappingProvider;
 import org.junit.jupiter.api.Assertions;
@@ -32,6 +33,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.InputStream;
 import java.util.EnumSet;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 
@@ -111,6 +113,48 @@ public class MaskTest {
         String input = "{\"contact\":{\"phone\":\"123\"},\"password\":" + value + "}";
         String masked = Mask.maskJson(input, "test1");
         Assertions.assertEquals("{\"contact\":{\"phone\":\"***\"},\"password\":\"*\"}", masked);
+    }
+
+    @Test
+    void masksDetachedCopyOfRequestBody() {
+        Map<String, Object> contact = new LinkedHashMap<>();
+        contact.put("phone", "123");
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("contact", contact);
+        body.put("password", true);
+
+        String masked = Mask.maskJson(body, "test1");
+
+        Assertions.assertEquals("{\"contact\":{\"phone\":\"***\"},\"password\":\"*\"}", masked);
+        Assertions.assertEquals(true, body.get("password"));
+        Assertions.assertSame(contact, body.get("contact"));
+        Assertions.assertEquals("123", contact.get("phone"));
+    }
+
+    @Test
+    void masksRootObjectWithDynamicRule() {
+        Assertions.assertEquals("\"*\"", Mask.maskJson("{\"id\":123}", Map.of("$", "(.*)")));
+    }
+
+    @Test
+    void masksRootObjectWithConfiguredRule() {
+        Assertions.assertEquals("\"*\"", Mask.maskJson("{\"id\":123}", "root"));
+    }
+
+    @Test
+    void rootRuleHonorsListenersAndPreservesDocumentShape() {
+        Configuration config = Configuration.defaultConfiguration()
+                .jsonProvider(new JsonSmartJsonProvider())
+                .addOptions(Option.ALWAYS_RETURN_LIST);
+        DocumentContext ctx = JsonPath.using(config).parse("{\"id\":123}");
+        Assertions.assertEquals("\"*\"", Mask.maskJson(ctx, Map.of("$", "(.*)")));
+
+        Configuration guarded = config.addEvaluationListeners(match -> {
+            throw new IllegalArgumentException("Unsupported target");
+        });
+        DocumentContext guardedCtx = JsonPath.using(guarded).parse("{\"id\":123}");
+        Assertions.assertThrows(IllegalArgumentException.class,
+                () -> Mask.maskJson(guardedCtx, Map.of("$", "(.*)")));
     }
 
     @Test

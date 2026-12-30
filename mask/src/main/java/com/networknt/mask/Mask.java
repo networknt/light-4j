@@ -19,6 +19,7 @@ package com.networknt.mask;
 import tools.jackson.databind.JsonNode;
 import com.jayway.jsonpath.*;
 import com.networknt.config.Config;
+import com.networknt.config.JsonMapper;
 import com.networknt.server.ModuleRegistry;
 import com.networknt.utility.StringUtils;
 import org.owasp.encoder.Encode;
@@ -176,8 +177,8 @@ public class Mask {
     public static String maskJson(Object input, String key) {
         if(input == null)
             return null;
-        DocumentContext ctx = JsonPath.parse(input);
-        return maskJson(ctx, key);
+        // BodyDumper passes the live request attachment. JSONPath updates its input in place.
+        return maskJson(Configuration.defaultConfiguration().jsonProvider().toJson(input), key);
     }
 
     public static String maskJson(DocumentContext ctx, String key) {
@@ -193,9 +194,9 @@ public class Mask {
                 Iterator<Map.Entry<String, JsonNode>> iterator = configNode.properties().iterator();
                 while (iterator.hasNext()) {
                     Map.Entry<String, JsonNode> entry = iterator.next();
-                    applyMask(entry, ctx);
+                    ctx = applyMask(entry.getKey(), entry.getValue().asText(), ctx);
                 }
-                return ctx.jsonString();
+                return maskedJson(ctx);
             } else {
                 logger.warn("mask.json doesn't contain the key {} ", Encode.forJava(key));
             }
@@ -226,22 +227,31 @@ public class Mask {
         if(ctx == null || jsonPathRules == null || jsonPathRules.isEmpty())
             return ctx != null ? ctx.jsonString() : null;
         for (Map.Entry<String, String> entry : jsonPathRules.entrySet()) {
-            applyMask(entry.getKey(), entry.getValue(), ctx);
+            ctx = applyMask(entry.getKey(), entry.getValue(), ctx);
         }
-        return ctx.jsonString();
+        return maskedJson(ctx);
     }
 
-    private static void applyMask(Map.Entry<String, JsonNode> entry, DocumentContext ctx) {
-        applyMask(entry.getKey(), entry.getValue().asText(), ctx);
+    private static String maskedJson(DocumentContext ctx) {
+        // Some JSONPath providers cannot serialize a string at the document root.
+        return ctx.json() instanceof String value ? JsonMapper.toJson(value) : ctx.jsonString();
     }
 
-    private static void applyMask(String jsonPath, String expression, DocumentContext ctx) {
+    private static DocumentContext applyMask(String jsonPath, String expression, DocumentContext ctx) {
+        if ("$".equals(jsonPath.trim())) {
+            // Trigger evaluation listeners, then mask the actual root without read options
+            // such as ALWAYS_RETURN_LIST. JSONPath cannot map the root in place.
+            ctx.read("$");
+            Object masked = maskValue(ctx.json(), expression);
+            return JsonPath.using(ctx.configuration()).parse(masked);
+        }
         try {
             // Map the actual matches so a wildcard with one result behaves like any other wildcard.
             ctx.map(jsonPath, (value, configuration) -> maskValue(value, expression));
         } catch (PathNotFoundException e) {
             logger.warn("JsonPath {} could not be found.", jsonPath);
         }
+        return ctx;
     }
 
     private static Object maskValue(Object value, String expression) {
