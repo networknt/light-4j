@@ -45,6 +45,13 @@
                 </includes>
             </resource>
             <resource>
+                <directory>../server/src/main/resources/config</directory>
+                <targetPath>META-INF/light-4j-review</targetPath>
+                <includes>
+                    <include>startup.yml</include>
+                </includes>
+            </resource>
+            <resource>
                 <directory>../server-config/src/main/resources/config</directory>
                 <targetPath>META-INF/light-4j-review</targetPath>
                 <includes>

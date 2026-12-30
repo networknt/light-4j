@@ -11,7 +11,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.Optional;
 
 import static com.networknt.review.Resolution.Unknown.VALUE;
 
@@ -20,6 +19,8 @@ public final class ConfigReviewer {
     private static final String SERVER = "server";
     private static final String CLIENT = "client";
     private static final String CLIENT_REQUEST = "client.request";
+    private static final String STARTUP = "startup";
+    private static final String LOADER = "configLoaderClass";
     private static final String VALUES = "values";
     private static final String INVALID_INPUT = "CFG001";
     private static final String WARNING = "warning";
@@ -70,13 +71,8 @@ public final class ConfigReviewer {
     private void check(Map<String, Object> env) throws IOException {
         var config = files.load("config");
         var values = files.load(VALUES);
-        var startup = files.load("startup");
+        var startup = files.load(STARTUP);
         if (config.isEmpty() || values.isEmpty() || startup.isEmpty()) return;
-        if (config.get().get("configLoaderClass") != null || startup.get().get("configLoaderClass") != null
-                || env.containsKey("light-config-server-uri") || env.containsKey("LIGHT-CONFIG-SERVER-URI")
-                || env.containsKey("LIGHT_CONFIG_SERVER_URI")) {
-            incomplete("startup", "", "Custom or remote loading is outside the local snapshot.");
-        }
         try {
             resolution = new Resolution(request.injectionOrder(), config.get(), values.get(), env, sources, findings);
         } catch (RuntimeException _) {
@@ -84,19 +80,54 @@ public final class ConfigReviewer {
                     "Check config and values types, keys and expansion limits.");
             return;
         }
+        checkStartup(config.get(), startup.get(), env);
+        var reviewed = new LinkedHashMap<String, Set<String>>();
         for (String module : request.modules().stream().sorted().toList()) {
             String name = module.equals(SERVER) ? SERVER : CLIENT;
             var template = files.load(name);
-            if (template.isEmpty()) continue;
-            var schema = schema(name);
-            try {
-                if (name.equals(SERVER)) server(template.get(), schema);
-                else client(template.get(), schema);
-                unused(name, schema.keySet());
-            } catch (IllegalArgumentException _) {
-                finding(INVALID_INPUT, ERROR, name, "", "Invalid mapping or expansion limit reached.",
-                        "Check injected keys, mapping types and input size.");
+            if (template.isPresent()) checkModule(name, template.get(), reviewed);
+        }
+        // An override may be referenced indirectly from a different selected template.
+        reviewed.forEach(this::unused);
+    }
+
+    private void checkModule(String name, Map<String, Object> template, Map<String, Set<String>> reviewed)
+            throws IOException {
+        var schema = schema(name);
+        try {
+            var resolved = resolution.template(name, template);
+            if (opaqueKey(name, resolved)) return;
+            if (name.equals(SERVER)) {
+                server(resolved, schema);
+            } else {
+                if (!(resolved.get("request") instanceof Map<?, ?> section)) {
+                    incomplete(CLIENT, CLIENT_REQUEST, "No usable request mapping. Client checks skipped.");
+                    return;
+                }
+                if (opaqueKey(CLIENT, section)) return;
+                resolution.select(resolved, "request", CLIENT_REQUEST);
+                client(Documents.mapping(section), schema);
             }
+            reviewed.put(name, schema.keySet());
+        } catch (IllegalArgumentException _) {
+            finding(INVALID_INPUT, ERROR, name, "", "Invalid mapping or expansion limit reached.",
+                    "Check injected keys, mapping types and input size.");
+        }
+    }
+
+    private void checkStartup(Map<String, Object> config, Map<String, Object> startup, Map<String, Object> env) {
+        try {
+            var resolved = resolution.template(STARTUP, startup);
+            if (opaqueKey(STARTUP, resolved)) return;
+            resolution.select(resolved, LOADER, "startup.configLoaderClass");
+            if (config.get(LOADER) != null || resolved.get(LOADER) != null
+                    || env.containsKey("light-config-server-uri") || env.containsKey("LIGHT-CONFIG-SERVER-URI")
+                    || env.containsKey("LIGHT_CONFIG_SERVER_URI")) {
+                incomplete(STARTUP, "", "Custom or remote loading is outside the local snapshot.");
+            }
+        } catch (IllegalArgumentException _) {
+            finding(INVALID_INPUT, ERROR, STARTUP, "", "Invalid startup mapping or expansion limit reached.",
+                    "Check startup keys, mapping types and input size.");
         }
     }
 
@@ -122,19 +153,10 @@ public final class ConfigReviewer {
         finding("COV001", "info", name, path, reason, "Verify the affected settings separately.");
     }
 
-    private Optional<Map<String, Object>> keys(String name, Map<String, Object> raw) {
-        var fields = new LinkedHashMap<String, Object>();
-        var injected = new LinkedHashMap<String, Object>();
-        for (var entry : raw.entrySet()) {
-            String key = resolution.key(name, entry.getKey());
-            if (key == null) {
-                incomplete(name, "", "An opaque key prevents checking this section.");
-                return Optional.empty();
-            }
-            (key.equals(entry.getKey()) ? fields : injected).put(key, entry.getValue());
-        }
-        fields.putAll(injected);
-        return Optional.of(fields);
+    private boolean opaqueKey(String name, Map<?, ?> map) {
+        if (!map.containsKey(VALUE)) return false;
+        incomplete(name, "", "An opaque key prevents checking this section.");
+        return true;
     }
 
     private Map<String, Object> fields(String name, Map<String, Object> input, Map<String, Object> schema) {
@@ -144,12 +166,12 @@ public final class ConfigReviewer {
             index++;
             String key = entry.getKey();
             if (!schema.containsKey(key)) {
-                finding("CFG102", WARNING, name, prefix(name) + "[entry " + index + "]",
-                        "Field is outside the supported section schema.", "Check the spelling against the selected release.");
+                unknownField(name, index, entry, result);
                 continue;
             }
             String path = prefix(name) + "." + key;
-            Object value = resolution.field(name, path, entry.getValue());
+            resolution.select(input, key, path);
+            Object value = entry.getValue();
             if (value == VALUE) {
                 incomplete(name, path, "Value unavailable. Dependent checks skipped.");
             } else if (value != null && name.equals(SERVER)) {
@@ -159,6 +181,16 @@ public final class ConfigReviewer {
             result.put(key, value);
         }
         return result;
+    }
+
+    private void unknownField(String name, int index, Map.Entry<String, Object> entry, Map<String, Object> result) {
+        if (name.equals(CLIENT)) {
+            // ClientConfig binds the full request map. Even opaque values must retain their keys.
+            result.put(entry.getKey(), entry.getValue() == VALUE ? null : entry.getValue());
+        } else {
+            finding("CFG102", WARNING, name, prefix(name) + "[entry " + index + "]",
+                    "Field is outside the supported section schema.", "Check the spelling against the selected release.");
+        }
     }
 
     private Object serverValue(String key, String type, Object value) {
@@ -177,9 +209,7 @@ public final class ConfigReviewer {
     }
 
     private void server(Map<String, Object> template, Map<String, Object> schema) {
-        var keys = keys(SERVER, template);
-        if (keys.isEmpty()) return;
-        var fields = fields(SERVER, keys.get(), schema);
+        var fields = fields(SERVER, template, schema);
         if (disabled(fields.get("enableHttp")) && disabled(fields.get("enableHttps"))) {
             finding("SRV001", ERROR, SERVER, "server.enableHttp",
                     "Both HTTP and HTTPS listeners are disabled.", "Enable at least one listener.");
@@ -207,17 +237,8 @@ public final class ConfigReviewer {
         return fields.get(key) instanceof Integer n ? n : 0;
     }
 
-    private void client(Map<String, Object> template, Map<String, Object> schema) {
-        var root = keys(CLIENT, template);
-        if (root.isEmpty()) return;
-        Object section = resolution.field(CLIENT, CLIENT_REQUEST, root.get().get("request"));
-        if (!(section instanceof Map<?, ?>)) {
-            incomplete(CLIENT, CLIENT_REQUEST, "No usable request mapping. Client checks skipped.");
-            return;
-        }
-        var requestKeys = keys(CLIENT, Documents.mapping(section));
-        if (requestKeys.isEmpty()) return;
-        var fields = fields(CLIENT, requestKeys.get(), schema);
+    private void client(Map<String, Object> section, Map<String, Object> schema) {
+        var fields = fields(CLIENT, section, schema);
         boolean unknown = fields.get("timeout") == VALUE || fields.get("maxRequestRetry") == VALUE;
         fields.values().removeIf(v -> v == VALUE);
         RequestConfig bound;

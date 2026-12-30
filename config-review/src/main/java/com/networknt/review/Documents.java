@@ -48,6 +48,9 @@ final class Documents {
 
     static Optional<Map<String, Object>> yaml(byte[] data) {
         LoaderOptions options = new LoaderOptions();
+        // Retain last-value-wins without SnakeYAML logging the raw duplicate key.
+        options.setAllowDuplicateKeys(true);
+        options.setWarnOnDuplicateKeys(false);
         Object root = new Yaml(new SafeConstructor(options)).load(new java.io.ByteArrayInputStream(data));
         return Optional.ofNullable(root).map(Documents::mapping);
     }

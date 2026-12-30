@@ -17,7 +17,7 @@ Omit `--config-dir` to review stock templates. The regular artifact exposes `Con
 ## Inputs and precedence
 
 - Repeat `--config-dir DIR` in the order used by `light-4j-config-dir`. For the same filename the last matching directory wins. Repeat `--resources DIR` for application classpath roots in classpath order. Use local directories, with application resources unpacked as files.
-- For each name, the loader searches all locations for `.yml` before `.yaml`, then `.json`. For each extension, external files take precedence over resource roots, then their `config/` subdirectories, then bundled inputs. For example, bundled `server.yml` wins over external `server.yaml`. External `server.yml` replaces the entire template. To change one default, use its placeholder in `values.yml`.
+- For each name, the loader searches all locations for `.yml` before `.yaml`, then `.json`. For each extension, external files take precedence over resource roots, then their `config/` subdirectories, then bundled inputs. For example, bundled `server.yml` wins over external `server.yaml`. The same search order applies to the bundled `startup.yml`. External `server.yml` replaces the entire template. To change one default, use its placeholder in `values.yml`.
 - `--env-file FILE` supplies a JSON object of string values, for example `{"SERVER_WORKERTHREADS":"64"}`. The default is an empty environment. The reviewer never imports the process environment as deployment settings. `--injection-order` takes 0 for values only, 1 for values preferred or 2 for environment preferred (default). The selected config controls conversion of environment names, empty defaults and injection exclusions.
 - `--target-version VERSION` requires an exact match with the packaged version. Use a reviewer built at the same revision for snapshots. The two release lines use different YAML and Jackson versions.
 - For Config Server, supply an already materialized local snapshot. A declared custom loader or Config Server environment setting marks the review partial. It cannot predict the result of a remote load.
@@ -40,10 +40,10 @@ The wrapper counts the first attempt. CLI101 warns when multiple attempts are co
 
 | ID | Meaning |
 | --- | --- |
-| CFG001 | A selected document cannot be read, expanded within limits, or bound to a supported field. |
-| CFG002 | A required placeholder cannot be resolved. |
+| CFG001 | A selected document cannot be read, expanded within limits, or bound. Jackson rejects unknown client request fields. |
+| CFG002 | A required placeholder cannot be resolved, even in an entry later replaced by an injected key. |
 | CFG101 | A local file loses to another file in the search order. |
-| CFG102 | A field is outside a supported schema or a recognized override is unused by the selected section. Other application code may still use the key. |
+| CFG102 | A server field is outside the supported schema or a recognized override is unused by the selected sections. Other application code may still use the key. |
 | SRV001 | Both listeners are disabled or the dynamic port range is reversed. |
 | SRV101 | The server corrects a nonpositive worker count to 200. |
 | SRV102 | An HTTP/2 read timeout applies to the whole connection. |
