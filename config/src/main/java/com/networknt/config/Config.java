@@ -17,9 +17,6 @@
 package com.networknt.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jdk8.Jdk8Module;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.networknt.config.yml.ConfigLoaderConstructor;
 import com.networknt.config.yml.DecryptConstructor;
 import com.networknt.config.yml.YmlConstants;
@@ -293,13 +290,7 @@ public abstract class Config {
         }
 
         // An instance of Jackson ObjectMapper that can be used anywhere else for Json.
-        final static ObjectMapper mapper = new ObjectMapper();
-
-        static {
-            mapper.registerModule(new JavaTimeModule());
-            mapper.registerModule(new Jdk8Module());
-            mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
-        }
+        static final ObjectMapper mapper = Jackson2Defaults.newConfigMapper();
 
         public AbstractConfigImpl() {
             configLoaderClass = getConfigLoaderClass();

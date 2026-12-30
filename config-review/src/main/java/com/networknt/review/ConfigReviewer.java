@@ -46,7 +46,7 @@ public final class ConfigReviewer {
 
     public static ReviewReport review(ReviewRequest request) throws IOException {
         String version;
-        try (var in = ConfigReviewer.class.getResourceAsStream("/review-version.txt")) {
+        try (var in = Documents.stock("review-version.txt")) {
             version = new String(Documents.read(in), StandardCharsets.UTF_8).trim();
         }
         if (request.targetVersion() != null && !version.equals(request.targetVersion())) {
@@ -162,9 +162,10 @@ public final class ConfigReviewer {
     }
 
     private void finding(String id, String severity, String name, String path, String reason, String action) {
-        findings.add(new ReviewReport.Finding(id, severity, name,
-                name.equals(VALUES) ? sources.getOrDefault(name, name)
-                        : sources.getOrDefault(path, sources.getOrDefault(name, name)), path, "", reason, action));
+        String source = sources.getOrDefault(name, name);
+        if (name.equals(CLIENT)) source = sources.getOrDefault(CLIENT_REQUEST, source);
+        if (!name.equals(VALUES)) source = sources.getOrDefault(path, source);
+        findings.add(new ReviewReport.Finding(id, severity, name, source, path, "", reason, action));
     }
 
     private void incomplete(String name, String path, String reason) {
@@ -203,8 +204,14 @@ public final class ConfigReviewer {
 
     private void unknownField(String name, int index, Map.Entry<String, Object> entry, Map<String, Object> result) {
         if (name.equals(CLIENT)) {
-            // ClientConfig binds the full request map. Even opaque values must retain their keys.
-            result.put(entry.getKey(), entry.getValue() == VALUE ? null : entry.getValue());
+            // Jackson can accept setters absent from the schema. Keep the key for binding,
+            // but never print an unverified property name or claim its opaque value was checked.
+            if (entry.getValue() == VALUE) {
+                incomplete(CLIENT, CLIENT_REQUEST, "Request property unavailable. Dependent checks skipped.");
+                result.put(entry.getKey(), null);
+            } else {
+                result.put(entry.getKey(), entry.getValue());
+            }
         } else {
             finding("CFG102", WARNING, name, prefix(name) + "[entry " + index + "]",
                     "Field is outside the supported section schema.", "Check the spelling against the selected release.");
@@ -262,8 +269,10 @@ public final class ConfigReviewer {
         RequestConfig bound;
         try {
             bound = Documents.JSON.convertValue(fields, RequestConfig.class);
-        } catch (RuntimeException _) {
-            finding(INVALID_INPUT, ERROR, CLIENT, CLIENT_REQUEST,
+        } catch (RuntimeException error) {
+            String path = Documents.bindingField(error).filter(schema::containsKey)
+                    .map(field -> CLIENT_REQUEST + "." + field).orElse(CLIENT_REQUEST);
+            finding(INVALID_INPUT, ERROR, CLIENT, path,
                     "Cannot bind the request settings.", "Check request field types and overrides.");
             return;
         }

@@ -1,7 +1,9 @@
 package com.networknt.review;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
+import com.fasterxml.jackson.databind.JsonMappingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.networknt.config.Jackson2Defaults;
 import org.yaml.snakeyaml.LoaderOptions;
 import org.yaml.snakeyaml.Yaml;
 import org.yaml.snakeyaml.constructor.SafeConstructor;
@@ -18,7 +20,7 @@ import java.util.Optional;
 /** Data-only readers. Do not call Config.getInstance() or initialize application providers. */
 final class Documents {
     static final int LIMIT = 1_048_576;
-    static final ObjectMapper JSON = new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+    static final ObjectMapper JSON = Jackson2Defaults.newConfigMapper();
 
     private Documents() {}
 
@@ -37,6 +39,17 @@ final class Documents {
 
     static InputStream stock(String name) {
         return Documents.class.getResourceAsStream("/META-INF/light-4j-review/" + name);
+    }
+
+    // convertValue may wrap a mapping failure. The caller must validate this name against
+    // the bundled schema before displaying it. Never use the exception text or path string.
+    static Optional<String> bindingField(RuntimeException error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof JsonMappingException mapping && !mapping.getPath().isEmpty()) {
+                return Optional.ofNullable(mapping.getPath().getFirst().getFieldName());
+            }
+        }
+        return Optional.empty();
     }
 
     static String location(Exception error) {
@@ -74,7 +87,8 @@ final class Documents {
 
     static Map<String, Object> environment(Path file) throws IOException {
         if (file == null) return Map.of();
-        var map = mapping(JSON.readValue(read(file), Object.class));
+        var reader = JSON.readerFor(Object.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        var map = mapping(reader.readValue(read(file)));
         if (!map.values().stream().allMatch(String.class::isInstance)) {
             throw new IllegalArgumentException("Expected a JSON string map");
         }
