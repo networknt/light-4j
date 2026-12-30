@@ -34,6 +34,14 @@ final class Resolution {
             this.originalKey = originalKey;
         }
 
+        void recordFile(String source, String key, Reads dependency) {
+            origin = source;
+            // Forward references see the raw entry. After renaming, the same lookup can
+            // refer to a different entry with a different original key.
+            fileKeys.add(dependency == null ? key : dependency.originalKey);
+            if (dependency != null) dependencies.add(dependency);
+        }
+
         void include(Reads other) {
             placeholders.addAll(other.placeholders);
             fileKeys.addAll(other.fileKeys);
@@ -157,12 +165,7 @@ final class Resolution {
         if (useEnv || !values.containsKey(key)) {
             reads.origin = "environment";
         } else {
-            reads.origin = sources.get(VALUES_FILE);
-            // Forward references see the raw entry. After renaming, the same lookup can
-            // refer to a different entry with a different original key.
-            Reads dependency = origins.get(values).get(key);
-            reads.fileKeys.add(dependency == null ? key : dependency.originalKey);
-            if (dependency != null) reads.dependencies.add(dependency);
+            reads.recordFile(sources.get(VALUES_FILE), key, origins.get(values).get(key));
         }
         if (value instanceof String str) {
             spend(str);
