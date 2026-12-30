@@ -20,6 +20,7 @@ public final class ConfigReviewer {
     private static final String CLIENT = "client";
     private static final String REQUEST_SECTION = "request";
     private static final String CLIENT_REQUEST = CLIENT + "." + REQUEST_SECTION;
+    private static final String CONFIG = "config";
     private static final String STARTUP = "startup";
     private static final String LOADER = "configLoaderClass";
     private static final String VALUES = "values";
@@ -70,23 +71,23 @@ public final class ConfigReviewer {
     }
 
     private void check(Map<String, Object> env) throws IOException {
-        var config = files.load("config");
+        var config = files.load(CONFIG);
         var values = files.load(VALUES);
         var startup = files.load(STARTUP);
         if (config.isEmpty() || values.isEmpty() || startup.isEmpty()) return;
         try {
-            resolution = new Resolution(request.injectionOrder(), config.get(), values.get(), env, sources, findings);
+            resolution = new Resolution(request.injectionOrder(), config.get(), values.get().fields(), env, sources, findings);
         } catch (RuntimeException _) {
-            finding(INVALID_INPUT, ERROR, "config", "", "Invalid injection settings or values structure.",
+            finding(INVALID_INPUT, ERROR, CONFIG, "", "Invalid injection settings or values structure.",
                     "Check config and values types, keys and expansion limits.");
             return;
         }
-        checkStartup(config.get(), startup.get(), env);
+        checkStartup(config.get().fields(), startup.get().fields(), env);
         var reviewed = new LinkedHashMap<String, Set<String>>();
         for (String module : request.modules().stream().sorted().toList()) {
             String name = module.equals(SERVER) ? SERVER : CLIENT;
             var template = files.load(name);
-            if (template.isPresent()) checkModule(name, template.get(), reviewed);
+            if (template.isPresent()) checkModule(name, template.get().fields(), reviewed);
         }
         // An override may be referenced indirectly from a different selected template.
         reviewed.forEach(this::unused);
@@ -111,24 +112,33 @@ public final class ConfigReviewer {
             }
             reviewed.put(name, schema.keySet());
         } catch (IllegalArgumentException _) {
-            finding(INVALID_INPUT, ERROR, name, "", "Invalid mapping or expansion limit reached.",
-                    "Check injected keys, mapping types and input size.");
+            finding(INVALID_INPUT, ERROR, name, "", "Invalid mapping or placeholder expansion.",
+                    "Check that config.yml contains a mapping. Verify injected keys, replacements and input limits.");
         }
     }
 
+    private boolean customLoader(String name, Object declaration) {
+        if (declaration == null) return false;
+        if (declaration instanceof String || declaration == VALUE) return true;
+        finding(INVALID_INPUT, ERROR, name, name + "." + LOADER, "Loader class must be a string.",
+                "Specify a class name or omit the loader declaration.");
+        return false;
+    }
+
     private void checkStartup(Map<String, Object> config, Map<String, Object> startup, Map<String, Object> env) {
+        boolean configLoader = customLoader(CONFIG, config.get(LOADER));
         try {
             var resolved = resolution.template(STARTUP, startup);
             if (opaqueKey(STARTUP, resolved)) return;
             resolution.select(resolved, LOADER, "startup.configLoaderClass");
-            if (config.get(LOADER) != null || resolved.get(LOADER) != null
+            if (customLoader(STARTUP, resolved.get(LOADER)) || configLoader
                     || env.containsKey("light-config-server-uri") || env.containsKey("LIGHT-CONFIG-SERVER-URI")
                     || env.containsKey("LIGHT_CONFIG_SERVER_URI")) {
                 incomplete(STARTUP, "", "Custom or remote loading is outside the local snapshot.");
             }
         } catch (IllegalArgumentException _) {
-            finding(INVALID_INPUT, ERROR, STARTUP, "", "Invalid startup mapping or expansion limit reached.",
-                    "Check startup keys, mapping types and input size.");
+            finding(INVALID_INPUT, ERROR, STARTUP, "", "Invalid startup mapping or placeholder expansion.",
+                    "Check that config.yml contains a mapping. Verify startup keys, replacements and input limits.");
         }
     }
 

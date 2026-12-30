@@ -11,6 +11,7 @@ import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Optional;
 
@@ -46,12 +47,20 @@ final class Documents {
         return "";
     }
 
-    static Optional<Map<String, Object>> yaml(byte[] data) {
+    static Optional<Map<String, Object>> yaml(byte[] data, boolean valuesFile) {
         LoaderOptions options = new LoaderOptions();
         // Retain last-value-wins without SnakeYAML logging the raw duplicate key.
         options.setAllowDuplicateKeys(true);
         options.setWarnOnDuplicateKeys(false);
         Object root = new Yaml(new SafeConstructor(options)).load(new java.io.ByteArrayInputStream(data));
+        if (valuesFile && root instanceof Map<?, ?> values) {
+            // Only string keys are addressable by placeholders. Do not stringify application keys.
+            var named = new LinkedHashMap<String, Object>();
+            values.forEach((key, value) -> {
+                if (key instanceof String name) named.put(name, value);
+            });
+            return Optional.of(named);
+        }
         return Optional.ofNullable(root).map(Documents::mapping);
     }
 
@@ -74,7 +83,7 @@ final class Documents {
 
     static int threshold(Path file) throws IOException {
         if (file == null) return 0;
-        var policy = yaml(read(file)).orElseThrow(() -> new IllegalArgumentException("Empty review policy"));
+        var policy = yaml(read(file), false).orElseThrow(() -> new IllegalArgumentException("Empty review policy"));
         var rules = mapping(policy.get("rules"));
         var rule = mapping(rules.get("CLI101"));
         if (policy.size() != 3 || !Integer.valueOf(1).equals(policy.get("version"))
