@@ -12,7 +12,7 @@ import java.util.Set;
 
 /** Per-review substitution state. Never initialize the runtime's global value maps. */
 final class Resolution {
-    private static final String VALUES = "values";
+    private static final String VALUES_FILE = "values";
 
     enum Unknown { VALUE }
 
@@ -55,7 +55,7 @@ final class Resolution {
             for (Object element : list) result.add(resolveValues(element, depth + 1));
             return result;
         } else if (input instanceof String text) {
-            return scalar(VALUES, "", text);
+            return scalar(VALUES_FILE, "", text);
         }
         return input;
     }
@@ -65,7 +65,7 @@ final class Resolution {
         for (var entry : map.entrySet()) {
             Object value = resolveValues(entry.getValue(), depth + 1);
             entry.setValue(value);
-            String key = key(VALUES, entry.getKey());
+            String key = key(VALUES_FILE, entry.getKey());
             if (key == null) throw new IllegalArgumentException();
             if (!key.equals(entry.getKey())) renamed.put(entry.getKey(), key);
         }
@@ -93,7 +93,7 @@ final class Resolution {
         if (value == null && !values.containsKey(key) && !env.containsKey(key)) {
             return ConfigSubstitution.Missing.VALUE;
         }
-        origin = useEnv ? "environment" : sources.getOrDefault(VALUES, origin);
+        origin = useEnv ? "environment" : sources.getOrDefault(VALUES_FILE, origin);
         if (value instanceof String str) {
             spend(str);
             if (encrypted(str)) return Unknown.VALUE;
@@ -114,7 +114,7 @@ final class Resolution {
         spend(text);
         if (text.length() > 16384 && text.contains("${")) throw new IllegalArgumentException();
         if (encrypted(text)) return Unknown.VALUE;
-        if (!VALUES.equals(name) && exclusions.contains(name)) return text;
+        if (!VALUES_FILE.equals(name) && exclusions.contains(name)) return text;
         try {
             Object value = ConfigSubstitution.expand(text, this::lookup, () -> allowEmpty);
             return value instanceof String s && encrypted(s) ? Unknown.VALUE : value;
