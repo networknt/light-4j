@@ -49,6 +49,8 @@ public abstract class Config {
     /** Constant for the configuration directory property name */
     public static final String LIGHT_4J_CONFIG_DIR = "light-4j-config-dir";
 
+    /** Each extension is searched across all locations before trying the next extension. */
+    public static final List<String> FILE_EXTENSIONS = List.of(".yml", ".yaml", ".json");
 
     /** Default constructor for Config */
     protected Config() {
@@ -147,7 +149,6 @@ public abstract class Config {
         static final String CONFIG_EXT_JSON = ".json";
         static final String CONFIG_EXT_YAML = ".yaml";
         static final String CONFIG_EXT_YML = ".yml";
-        static final String[] configExtensionsOrdered = {CONFIG_EXT_YML, CONFIG_EXT_YAML, CONFIG_EXT_JSON};
         static final Logger logger = LoggerFactory.getLogger(NoneDecryptedConfigImpl.class);
         public final String[] EXTERNALIZED_PROPERTY_DIR = System.getProperty(LIGHT_4J_CONFIG_DIR, "").split(File.pathSeparator);
         private volatile ConfigLoader configLoader;
@@ -588,7 +589,7 @@ public abstract class Config {
 
         private <T> Object loadObjectConfig(String configName, Class<T> clazz, String path) {
             Object config;
-            for (String extension : configExtensionsOrdered) {
+            for (String extension : FILE_EXTENSIONS) {
                 config = loadSpecificConfigFileAsObject(configName, extension, clazz, path);
                 if (config != null) return config;
             }
@@ -622,7 +623,7 @@ public abstract class Config {
 
         private Map<String, Object> loadMapConfig(String configName, String path) {
             Map<String, Object> config;
-            for (String extension : configExtensionsOrdered) {
+            for (String extension : FILE_EXTENSIONS) {
                 config = loadSpecificConfigFileAsMap(configName, extension, path);
                 if (config != null) return config;
             }
@@ -733,7 +734,7 @@ public abstract class Config {
             Load yml = YamlUtils.newLoad();  // The caller is synced, so it is thread safe here.
 
             Map<String, Object> config = null;
-            for (String extension : configExtensionsOrdered) {
+            for (String extension : FILE_EXTENSIONS) {
                 String ymlFilename = CONFIG_NAME + extension;
                 try (InputStream inStream = getConfigStream(ymlFilename, "")) {
                     if (inStream != null) {
