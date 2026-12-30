@@ -20,6 +20,10 @@ regex:
 json:
   root:
     "$": "(.*)"
+  rootAlias:
+    "@": "(.*)"
+  paddedRootAlias:
+    " @ ": "(.*)"
   requestBody:
     "$.*.email": "(.*)"
     "$.product[*].item[*].name": "(.*)"
