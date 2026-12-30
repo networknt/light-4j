@@ -12,6 +12,8 @@ import java.util.Set;
 
 /** Per-review substitution state. Never initialize the runtime's global value maps. */
 final class Resolution {
+    private static final String VALUES = "values";
+
     enum Unknown { VALUE }
 
     private final Map<String, Object> values;
@@ -47,34 +49,37 @@ final class Resolution {
     private Object resolveValues(Object input, int depth) {
         if (--nodes < 0 || depth > 48) throw new IllegalArgumentException();
         if (input instanceof Map<?, ?>) {
-            var map = Documents.mapping(input);
-            var renamed = new LinkedHashMap<String, String>();
-            for (var entry : map.entrySet()) {
-                Object value = resolveValues(entry.getValue(), depth + 1);
-                entry.setValue(value);
-                String key = key("values", entry.getKey());
-                if (key == null) throw new IllegalArgumentException();
-                if (!key.equals(entry.getKey())) renamed.put(entry.getKey(), key);
-            }
-            if (!renamed.isEmpty()) {
-                var result = new LinkedHashMap<String, Object>();
-                var replacements = new HashSet<>(renamed.values());
-                map.forEach((k, v) -> {
-                    if (renamed.containsKey(k) || !replacements.contains(k)) {
-                        result.put(renamed.getOrDefault(k, k), v);
-                    }
-                });
-                map.clear();
-                map.putAll(result);
-            }
+            resolveMapping(Documents.mapping(input), depth);
         } else if (input instanceof List<?> list) {
             var result = new ArrayList<>();
             for (Object element : list) result.add(resolveValues(element, depth + 1));
             return result;
         } else if (input instanceof String text) {
-            return scalar("values", "", text);
+            return scalar(VALUES, "", text);
         }
         return input;
+    }
+
+    private void resolveMapping(Map<String, Object> map, int depth) {
+        var renamed = new LinkedHashMap<String, String>();
+        for (var entry : map.entrySet()) {
+            Object value = resolveValues(entry.getValue(), depth + 1);
+            entry.setValue(value);
+            String key = key(VALUES, entry.getKey());
+            if (key == null) throw new IllegalArgumentException();
+            if (!key.equals(entry.getKey())) renamed.put(entry.getKey(), key);
+        }
+        if (!renamed.isEmpty()) {
+            var result = new LinkedHashMap<String, Object>();
+            var replacements = new HashSet<>(renamed.values());
+            map.forEach((k, v) -> {
+                if (renamed.containsKey(k) || !replacements.contains(k)) {
+                    result.put(renamed.getOrDefault(k, k), v);
+                }
+            });
+            map.clear();
+            map.putAll(result);
+        }
     }
 
     private Object lookup(String key) {
@@ -88,7 +93,7 @@ final class Resolution {
         if (value == null && !values.containsKey(key) && !env.containsKey(key)) {
             return ConfigSubstitution.Missing.VALUE;
         }
-        origin = useEnv ? "environment" : sources.getOrDefault("values", origin);
+        origin = useEnv ? "environment" : sources.getOrDefault(VALUES, origin);
         if (value instanceof String str) {
             spend(str);
             if (encrypted(str)) return Unknown.VALUE;
@@ -109,11 +114,11 @@ final class Resolution {
         spend(text);
         if (text.length() > 16384 && text.contains("${")) throw new IllegalArgumentException();
         if (encrypted(text)) return Unknown.VALUE;
-        if (!"values".equals(name) && exclusions.contains(name)) return text;
+        if (!VALUES.equals(name) && exclusions.contains(name)) return text;
         try {
             Object value = ConfigSubstitution.expand(text, this::lookup, () -> allowEmpty);
             return value instanceof String s && encrypted(s) ? Unknown.VALUE : value;
-        } catch (ConfigException e) {
+        } catch (ConfigException _) {
             findings.add(new ReviewReport.Finding("CFG002", "error", name, sources.get(name), path, "",
                     "Required placeholder cannot be expanded.", "Supply the referenced key or a default."));
             return Unknown.VALUE;

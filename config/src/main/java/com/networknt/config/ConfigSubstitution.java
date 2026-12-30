@@ -84,10 +84,10 @@ public final class ConfigSubstitution {
     private static Object numberOrString(String text) {
         try {
             return Integer.valueOf(text);
-        } catch (NumberFormatException ignored) {
+        } catch (NumberFormatException _) {
             try {
                 return Double.valueOf(text);
-            } catch (NumberFormatException notNumeric) {
+            } catch (NumberFormatException _) {
                 return text;
             }
         }
