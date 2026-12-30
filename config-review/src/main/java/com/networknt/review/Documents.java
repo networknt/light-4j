@@ -2,6 +2,7 @@ package com.networknt.review;
 
 import com.networknt.config.Jackson2Defaults;
 import com.networknt.config.yml.YamlUtils;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.ObjectMapper;
 import tools.jackson.databind.DeserializationFeature;
 
@@ -17,7 +18,7 @@ import java.util.Optional;
 /** Data-only readers. Do not call Config.getInstance() or initialize application providers. */
 final class Documents {
     static final int LIMIT = 1_048_576;
-    static final ObjectMapper JSON = Jackson2Defaults.builder().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS).build();
+    static final ObjectMapper JSON = Jackson2Defaults.newConfigMapper();
 
     private Documents() {}
 
@@ -36,6 +37,17 @@ final class Documents {
 
     static InputStream stock(String name) {
         return Documents.class.getResourceAsStream("/META-INF/light-4j-review/" + name);
+    }
+
+    // convertValue may wrap a mapping failure. The caller must validate this name against
+    // the bundled schema before displaying it. Never use the exception text or path string.
+    static Optional<String> bindingField(RuntimeException error) {
+        for (Throwable cause = error; cause != null; cause = cause.getCause()) {
+            if (cause instanceof JacksonException mapping && !mapping.getPath().isEmpty()) {
+                return Optional.ofNullable(mapping.getPath().getFirst().getPropertyName());
+            }
+        }
+        return Optional.empty();
     }
 
     static String location(Exception error) {
@@ -69,7 +81,8 @@ final class Documents {
 
     static Map<String, Object> environment(Path file) throws IOException {
         if (file == null) return Map.of();
-        var map = mapping(JSON.readValue(read(file), Object.class));
+        var reader = JSON.readerFor(Object.class).with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
+        var map = mapping(reader.readValue(read(file)));
         if (!map.values().stream().allMatch(String.class::isInstance)) {
             throw new IllegalArgumentException("Expected a JSON string map");
         }

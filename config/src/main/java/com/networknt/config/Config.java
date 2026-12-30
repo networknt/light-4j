@@ -295,9 +295,7 @@ public abstract class Config {
         }
 
         // An instance of Jackson ObjectMapper that can be used anywhere else for Json.
-        static final ObjectMapper mapper = Jackson2Defaults.builder()
-                .disable(tools.jackson.databind.cfg.DateTimeFeature.WRITE_DATES_AS_TIMESTAMPS)
-                .build();
+        static final ObjectMapper mapper = Jackson2Defaults.newConfigMapper();
 
         public AbstractConfigImpl() {
             configLoaderClass = getConfigLoaderClass();

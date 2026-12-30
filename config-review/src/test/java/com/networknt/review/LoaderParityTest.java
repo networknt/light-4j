@@ -281,6 +281,76 @@ class LoaderParityTest {
         assertEquals("config", error.module());
     }
 
+    @Test
+    void opaqueRequestPropertiesLimitCoverageEvenOutsideSchema() throws Exception {
+        for (String name : List.of("enableHttp2", "isEnableHttp2")) {
+            write("client.yml", "request:\n  " + name + ": 'CRYPT:CANARY'");
+            var report = compare("badClient", "client.request");
+            assertEquals(List.of("COV001"), ids(report), report::text);
+            assertEquals("partial", report.coverage());
+            assertEquals(0, report.exitCode(false, false));
+            assertEquals(1, report.exitCode(false, true));
+            assertFalse(report.text().contains("CANARY"));
+        }
+    }
+
+    @Test
+    void dateSerializationMatchesRuntimeEvenWhenYamlParsesText() throws Exception {
+        run(LoaderParityTest.class, "dateMapper", Documents.JSON.writeValueAsString(new java.util.Date(250)));
+    }
+
+    @Test
+    void timestampCannotBecomeRequestTimeout() throws Exception {
+        write("client.yml", "request:\n  timeout: 1970-01-01T00:00:00.250Z\n  maxRequestRetry: 3");
+        write("policy.yml", "version: 1\nclient: networknt-jdk\nrules:\n  CLI101:\n    minRequestTimeoutMs: 500");
+        run(LoaderParityTest.class, "badClient");
+        var report = ConfigReviewer.review(new ReviewRequest(List.of(dir), List.of(), Set.of("client.request"),
+                0, null, dir.resolve("policy.yml"), null));
+        assertEquals(List.of("CFG001"), ids(report), report::text);
+        assertEquals(1, report.exitCode(false, false));
+    }
+
+    @Test
+    void clientBindingUsesWinningOverrideSource() throws Exception {
+        write("values.yml", "client.timeout: CANARY");
+        var file = compare("badClient", "client.request");
+        assertBindingSource(file, "external[0]/values.yml");
+        write("env.json", "{\"CLIENT_TIMEOUT\":\"CANARY-env\"}");
+        var env = ConfigReviewer.review(new ReviewRequest(List.of(dir), List.of(), Set.of("client.request"),
+                2, dir.resolve("env.json"), null, null));
+        assertBindingSource(env, "environment");
+    }
+
+    private static void assertBindingSource(ReviewReport report, String source) {
+        failed(report, "CFG001");
+        var error = report.findings().stream().filter(f -> f.id().equals("CFG001")).findFirst().orElseThrow();
+        assertEquals(source, error.source());
+        assertEquals("client.request.timeout", error.path());
+    }
+
+    @Test
+    void unfamiliarClientKeysStayRedacted() throws Exception {
+        write("client.yml", "request: {CANARY: invalid}");
+        var report = compare("unknownClient", "client.request");
+        failed(report, "CFG001");
+        assertEquals("client.request", report.findings().getFirst().path());
+    }
+
+    @Test
+    void applicationRootResourceCannotOverrideEmbeddedVersion() throws Exception {
+        var request = new ReviewRequest(List.of(), List.of(), Set.of("server"), 0, null, null, null);
+        String version = ConfigReviewer.review(request).frameworkVersion();
+        write("review-version.txt", "CANARY");
+        run(LoaderParityTest.class, "embeddedVersion", version);
+    }
+
+    private static void checkEmbeddedVersion(String expected) throws IOException {
+        var request = new ReviewRequest(List.of(), List.of(), Set.of("server"), 0, null, null, expected);
+        assertEquals(expected, ConfigReviewer.review(request).frameworkVersion());
+        var spoofed = new ReviewRequest(List.of(), List.of(), Set.of("server"), 0, null, null, "CANARY");
+        assertThrows(IllegalArgumentException.class, () -> ConfigReviewer.review(spoofed));
+    }
+
     private static void failsLoading(Class<? extends Throwable> type) {
         Throwable error = assertThrows(Throwable.class, ServerConfig::load);
         while (error.getCause() != null) error = error.getCause();
@@ -294,6 +364,7 @@ class LoaderParityTest {
     private void runChild(Class<?> entry, int order, int expectedExit, String... args) throws Exception {
         String cp = System.getProperty("surefire.test.class.path", System.getProperty("java.class.path"));
         if (entry == LoaderParityTest.class) cp += File.pathSeparator + Path.of("../server/src/main/resources").toAbsolutePath();
+        if (args[0].equals("embeddedVersion")) cp = dir + File.pathSeparator + cp;
         var command = new ArrayList<>(List.of(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-cp", cp, "-Dlight-4j-config-dir=" + dir, "-Dinjection_order=" + order, entry.getName()));
         command.addAll(List.of(args));
@@ -308,8 +379,10 @@ class LoaderParityTest {
         }
     }
 
-    public static void main(String[] args) {
+    public static void main(String[] args) throws IOException {
         switch (args[0]) {
+            case "dateMapper" -> assertEquals(Config.getInstance().getMapper().writeValueAsString(new java.util.Date(250)), args[1]);
+            case "embeddedVersion" -> checkEmbeddedVersion(args[1]);
             case "aliasedTimeout" -> assertEquals(170, ClientConfig.get().getRequest().getTimeout());
             case "winningWorkers" -> assertEquals(45, ServerConfig.load().getWorkerThreads());
             case "missingConfig" -> failsLoading(NullPointerException.class);
