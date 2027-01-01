@@ -29,7 +29,8 @@ public final class ConfigSubstitution {
     /** A missing key permits the template default. A present null explicitly overrides it. */
     public enum Missing { VALUE }
 
-    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{(.*?)\\}");
+    // Consume the empty object default so overrides do not retain a trailing brace.
+    private static final Pattern PLACEHOLDER = Pattern.compile("\\$\\{(.*?(?::\\{\\})?)\\}");
 
     public static String environmentName(String key) {
         return key.replaceAll("[^A-Za-z0-9]", "_").toUpperCase(Locale.ROOT);

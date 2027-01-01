@@ -25,6 +25,7 @@ import com.networknt.config.JsonMapper;
 import com.networknt.httpstring.AttachmentConstants;
 import com.networknt.metrics.AbstractMetricsHandler;
 import com.networknt.handler.ProxyHandler;
+import com.networknt.handler.ReloadableProxy;
 import io.undertow.server.HttpHandler;
 import io.undertow.server.HttpServerExchange;
 import io.undertow.server.handlers.ResponseCodeHandler;
@@ -58,9 +59,7 @@ public class LightProxyHandler implements HttpHandler {
     private static final int LONG_CLOCK_SKEW = 1000000;
 
     static final Logger logger = LoggerFactory.getLogger(LightProxyHandler.class);
-    private String configName = ProxyConfig.CONFIG_NAME;
-    private volatile ProxyConfig config;
-    private volatile ProxyHandler proxyHandler;
+    private final ReloadableProxy<ProxyConfig> proxy;
     private volatile AbstractMetricsHandler metricsHandler;
 
     /**
@@ -75,12 +74,14 @@ public class LightProxyHandler implements HttpHandler {
      * @param configName config name
      */
     public LightProxyHandler(String configName) {
-        this.configName = configName;
-        this.config = ProxyConfig.load(configName);
-        buildProxy();
+        proxy = new ReloadableProxy<>(() -> ProxyConfig.load(configName), this::buildProxy);
     }
 
-    private void buildProxy() {
+    ReloadableProxy.Snapshot<ProxyConfig> currentProxy() {
+        return proxy.current();
+    }
+
+    private ProxyHandler buildProxy(ProxyConfig config) {
         ClientConfig clientConfig = ClientConfig.get();
         Map<String, Object> tlsMap = clientConfig.getTlsConfig();
         // disable the hostname verification based on the config. We need to do it here as the LoadBalancingProxyClient uses the Undertow HttpClient.
@@ -114,9 +115,10 @@ public class LightProxyHandler implements HttpHandler {
                 throw new RuntimeException(e);
             }
         }
-        proxyHandler = ProxyHandler.builder()
+        ProxyHandler replacement = ProxyHandler.builder()
                 .setProxyClient(loadBalancer)
                 .setMaxConnectionRetries(config.getMaxConnectionRetries())
+                .setPathPrefixMaxConnectionRetries(config.getPathPrefixMaxConnectionRetries())
                 .setMaxQueueSize(config.getMaxQueueSize())
                 .setMaxRequestTime(config.getMaxRequestTime())
                 .setStreamResponseContentTypes(config.getStreamResponseContentTypes())
@@ -130,22 +132,14 @@ public class LightProxyHandler implements HttpHandler {
                 .setNext(ResponseCodeHandler.HANDLE_404)
                 .build();
         if(config.isMetricsInjection()) metricsHandler = AbstractMetricsHandler.lookupMetricsHandler();
+        return replacement;
     }
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
         if(logger.isDebugEnabled()) logger.debug("LightProxyHandler.handleRequest starts.");
-        ProxyConfig newConfig = ProxyConfig.load(configName);
-        if(newConfig != config) {
-            synchronized (this) {
-                newConfig = ProxyConfig.load(configName);
-                if(newConfig != config) {
-                    config = newConfig;
-                    buildProxy();
-                }
-            }
-        }
-        long startTime = System.nanoTime();
+        var snapshot = currentProxy();
+        ProxyConfig config = snapshot.config();
         if(config.isForwardJwtClaims()) {
             HeaderMap headerValues = exchange.getRequestHeaders();
             JwtClaims jwtClaims = extractClaimsFromJwt(headerValues);
@@ -157,7 +151,7 @@ public class LightProxyHandler implements HttpHandler {
             exchange.putAttachment(AttachmentConstants.DOWNSTREAM_METRICS_NAME, config.getMetricsName());
             exchange.putAttachment(AttachmentConstants.DOWNSTREAM_METRICS_START, System.nanoTime());
         }
-        proxyHandler.handleRequest(exchange);
+        snapshot.handler().handleRequest(exchange);
         if(logger.isDebugEnabled()) logger.debug("LightProxyHandler.handleRequest ends.");
     }
 

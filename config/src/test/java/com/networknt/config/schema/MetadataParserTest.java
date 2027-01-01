@@ -32,6 +32,38 @@ class MetadataParserTest {
     Path output;
 
     @Test
+    void optionalMapRetainsItsConstraintsEvenWhenNoFieldsAreRequired() throws IOException {
+        String source = """
+                package fixture;
+                import com.networknt.config.schema.*;
+                class ArrayUnions {
+                    @MapField(configFieldName="limits", required=false, keyPattern="^/",
+                              valueType=Integer.class, valueMinimum=0, valueMaximum=Integer.MAX_VALUE)
+                    Object limits;
+                    %s
+                }
+                """;
+        var schema = compile(source.formatted("")).schema;
+        assertFalse(schema.has("required"));
+        var limits = schema.path("properties").path("limits");
+        assertEquals("^/", limits.path("propertyNames").path("pattern").asText());
+        var values = limits.path("additionalProperties");
+        assertEquals("integer", values.path("type").asText());
+        assertEquals(0, values.path("minimum").asInt(-1));
+        assertEquals(Integer.MAX_VALUE, values.path("maximum").asInt(-1));
+
+        var mixed = compile(source.formatted(
+                "@MapField(configFieldName=\"other\", valueType=Integer.class) Object other;")).schema;
+        assertEquals(1, mixed.path("required").size());
+        assertEquals("other", mixed.path("required").get(0).asText());
+        assertEquals(limits, mixed.path("properties").path("limits"));
+        var other = mixed.path("properties").path("other");
+        assertFalse(other.has("propertyNames"));
+        assertFalse(other.path("additionalProperties").has("minimum"));
+        assertFalse(other.path("additionalProperties").has("maximum"));
+    }
+
+    @Test
     void nestedAndTopLevelArrayUnionsRetainAllItemTypes() throws IOException {
         String source = """
                 package fixture;

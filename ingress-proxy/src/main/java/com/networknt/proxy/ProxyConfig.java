@@ -1,11 +1,13 @@
 package com.networknt.proxy;
 
 import com.networknt.config.Config;
+import com.networknt.config.PathPrefixConfig;
 import com.networknt.config.JsonMapper;
 import com.networknt.config.schema.ArrayField; // REQUIRED IMPORT
 import com.networknt.config.schema.ConfigSchema; // REQUIRED IMPORT
 import com.networknt.config.schema.OutputFormat; // REQUIRED IMPORT
 import com.networknt.config.schema.BooleanField; // REQUIRED IMPORT
+import com.networknt.config.schema.MapField;
 import com.networknt.config.schema.IntegerField; // REQUIRED IMPORT
 import com.networknt.config.schema.StringField; // REQUIRED IMPORT
 import org.slf4j.Logger;
@@ -48,6 +50,7 @@ public class ProxyConfig {
     private static final String STREAM_RESPONSE_HEADER_OVERWRITE = "streamResponseHeaderOverwrite";
     private static final String REWRITE_HOST_HEADER = "rewriteHostHeader";
     private static final String REUSE_X_FORWARDED = "reuseXForwarded";
+    private static final String PATH_PREFIX_MAX_CONNECTION_RETRIES = "pathPrefixMaxConnectionRetries";
     private static final String MAX_CONNECTION_RETRIES = "maxConnectionRetries";
     private static final String MAX_QUEUE_SIZE = "maxQueueSize";
     private static final String FORWARD_JWT_CLAIMS = "forwardJwtClaims";
@@ -181,6 +184,19 @@ public class ProxyConfig {
             defaultValue = "3"
     )
     int maxConnectionRetries;
+
+    @MapField(
+            configFieldName = PATH_PREFIX_MAX_CONNECTION_RETRIES,
+            externalizedKeyName = PATH_PREFIX_MAX_CONNECTION_RETRIES,
+            defaultValue = "{}",
+            required = false,
+            keyPattern = "^/",
+            valueMinimum = 0,
+            valueMaximum = Integer.MAX_VALUE,
+            description = "Longest matching path segment prefix overrides global and target retries. Use integer literals from 0 to 2147483647. Zero disables retries.",
+            valueType = Integer.class
+    )
+    Map<String, Integer> pathPrefixMaxConnectionRetries;
 
     @IntegerField(
             configFieldName = MAX_QUEUE_SIZE,
@@ -437,6 +453,10 @@ public class ProxyConfig {
      */
     public void setReuseXForwarded(boolean reuseXForwarded) { this.reuseXForwarded = reuseXForwarded; }
 
+    public Map<String, Integer> getPathPrefixMaxConnectionRetries() {
+        return pathPrefixMaxConnectionRetries;
+    }
+
     /**
      * get max connection retries
      * @return int
@@ -541,6 +561,8 @@ public class ProxyConfig {
 
         streamResponseHeaderOverwrite = loadStringList(STREAM_RESPONSE_HEADER_OVERWRITE, DEFAULT_STREAM_RESPONSE_HEADER_OVERWRITE);
 
+        pathPrefixMaxConnectionRetries = PathPrefixConfig.nonNegativeLimits(
+                PATH_PREFIX_MAX_CONNECTION_RETRIES, getMappedConfig().get(PATH_PREFIX_MAX_CONNECTION_RETRIES));
         object = getMappedConfig().get(MAX_CONNECTION_RETRIES);
         if(object != null) maxConnectionRetries = Config.loadIntegerValue(MAX_CONNECTION_RETRIES, object);
 

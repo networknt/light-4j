@@ -49,6 +49,26 @@ public class ConfigInjectionTest {
     }
 
     @Test
+    void emptyObjectDefaultWorksUnderStrictInjectionWithoutChangingOverrides() {
+        String placeholder = "${fixture.retryLimits:{}}";
+        var previous = ConfigInjection.getDecryptedValueMap();
+        try {
+            ConfigInjection.setDecryptedValueMap(new HashMap<>());
+            assertThrows(ConfigException.class, () -> ConfigInjection.getInjectValue("${fixture.retryLimits:}", true));
+            assertEquals("{}", ConfigInjection.getInjectValue(placeholder, true));
+            String json = "{\"/pay\":0}";
+            ConfigInjection.getDecryptedValueMap().put("fixture.retryLimits", json);
+            assertEquals(json, ConfigInjection.getInjectValue(placeholder, true));
+            assertEquals(json + "-{}", ConfigInjection.getInjectValue(placeholder + "-${other:{}}", true));
+            Map<String, Integer> limits = Map.of("/pay", 0);
+            ConfigInjection.getDecryptedValueMap().put("fixture.retryLimits", limits);
+            assertEquals(limits, ConfigInjection.getInjectValue(placeholder, true));
+        } finally {
+            ConfigInjection.setDecryptedValueMap(previous);
+        }
+    }
+
+    @Test
     void convertsEnvironmentKeysUnderTurkishLocale() {
         Locale original = Locale.getDefault();
         try {
