@@ -185,7 +185,8 @@ public class MetadataParser {
         final var builder = FieldType.MAP.newBuilder(field.configFieldName())
                 .required(field.required())
                 .pattern(field.keyPattern())
-                .min(field.valueMinimum());
+                .min(field.valueMinimum())
+                .mapValueMaximum(field.valueMaximum());
         var valueArrays = field.valueArray();
         if (valueArrays.length > 1)
             throw new IllegalArgumentException("MapField accepts at most one valueArray declaration");
