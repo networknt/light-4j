@@ -265,7 +265,7 @@ public class ProxyHandler implements HttpHandler {
         return proxyClient;
     }
 
-    private int resolveMaxConnectionRetries(String path, ProxyClient.ProxyTarget target) {
+    int resolveMaxConnectionRetries(String path, ProxyClient.ProxyTarget target) {
         int longest = 0;
         int retries = maxConnectionRetries;
         for (Map.Entry<String, Integer> entry : pathPrefixMaxConnectionRetries.entrySet()) {

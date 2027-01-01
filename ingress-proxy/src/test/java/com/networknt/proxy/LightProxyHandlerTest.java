@@ -1,42 +1,50 @@
 package com.networknt.proxy;
 
 import com.networknt.config.Config;
-import org.junit.jupiter.api.Assertions;
 import org.junit.jupiter.api.Test;
-import java.lang.reflect.Field;
 
-public class LightProxyHandlerTest {
+import java.net.URISyntaxException;
+import java.util.HashMap;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class LightProxyHandlerTest {
     @Test
-    public void testReload() throws Exception {
-        // Ensure config is loaded initially
-        ProxyConfig.load();
-
-        LightProxyHandler handler = new LightProxyHandler();
-
-        // Get initial proxyHandler
-        Field proxyHandlerField = LightProxyHandler.class.getDeclaredField("proxyHandler");
-        proxyHandlerField.setAccessible(true);
-        Object initialProxyHandler = proxyHandlerField.get(handler);
-
-        // Force config reload by clearing cache
-        Config.getInstance().clear();
-
-        // Trigger handleRequest to check for reload
+    void reloadsChangedAndRemovedLimitsAndRetriesFailedRebuilds() {
+        Config config = Config.getInstance();
+        String name = ProxyConfig.CONFIG_NAME;
+        var values = new HashMap<>(config.getJsonMapConfig(name));
+        String key = "pathPrefixMaxConnectionRetries";
         try {
-            handler.handleRequest(null);
-        } catch (NullPointerException e) {
-            // Expected as exchange is null, but rebuild logic happens before exchange usage (mostly)
-            // Actually handleRequest accesses exchange early for logging or JWT?
-            // "if(config.isForwardJwtClaims())" -> checks config.
-            // "HeaderMap headerValues = exchange.getRequestHeaders();" -> null pointer if forwardJwtClaims is true.
-            // Default forwardJwtClaims is false.
-        } catch (Exception e) {
-            // Ignore other exceptions
+            values.put(key, Map.of("/pay", 3));
+            config.putInConfigCache(name, new HashMap<>(values));
+            var handler = new LightProxyHandler();
+            var first = handler.currentProxy();
+            assertEquals(3, first.config().getPathPrefixMaxConnectionRetries().get("/pay"));
+
+            var broken = new HashMap<>(values);
+            broken.put("hosts", "http://invalid host");
+            config.putInConfigCache(name, broken);
+            for (int attempt = 0; attempt < 2; attempt++) {
+                var failure = assertThrows(RuntimeException.class, handler::currentProxy);
+                assertInstanceOf(URISyntaxException.class, failure.getCause());
+            }
+
+            values.put(key, Map.of("/pay", 0));
+            config.putInConfigCache(name, new HashMap<>(values));
+            var changed = handler.currentProxy();
+            assertNotSame(first.handler(), changed.handler());
+            assertEquals(0, changed.config().getPathPrefixMaxConnectionRetries().get("/pay"));
+            assertSame(changed, handler.currentProxy());
+
+            values.remove(key);
+            config.putInConfigCache(name, values);
+            var removed = handler.currentProxy();
+            assertNotSame(changed.handler(), removed.handler());
+            assertTrue(removed.config().getPathPrefixMaxConnectionRetries().isEmpty());
+        } finally {
+            config.clearConfigCache(name);
         }
-
-        // Get new proxyHandler
-        Object newProxyHandler = proxyHandlerField.get(handler);
-
-        Assertions.assertNotEquals(initialProxyHandler, newProxyHandler, "ProxyHandler should have been rebuilt after config reload");
     }
 }

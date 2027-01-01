@@ -63,7 +63,7 @@ public class SidecarRouterHandler extends RouterHandler implements MiddlewareHan
             if(logger.isTraceEnabled()) logger.trace("SidecarRouterHandler.handleRequest serviceId {} and serviceUrl {}.", serviceId, serviceUrl);
             if (serviceId != null || serviceUrl != null) {
                 if(logger.isTraceEnabled()) logger.trace("SidecarRouterHandler.handleRequest ends with calling RouterHandler");
-                proxyHandler.handleRequest(httpServerExchange);
+                currentProxy().handler().handleRequest(httpServerExchange);
                 // get the serviceId and put it into the request as callerId for metrics
                 if(ServerConfig.load() != null) {
                     httpServerExchange.getRequestHeaders().put(HttpStringConstants.CALLER_ID, ServerConfig.load().getServiceId());
@@ -74,7 +74,7 @@ public class SidecarRouterHandler extends RouterHandler implements MiddlewareHan
             }
         } else if (Constants.PROTOCOL.equalsIgnoreCase(config.getEgressIngressIndicator()) && HttpURL.PROTOCOL_HTTP.equalsIgnoreCase(httpServerExchange.getRequestScheme())){
             if(logger.isDebugEnabled()) logger.debug("SidecarRouterHandler.handleRequest ends with calling RouterHandler.");
-            proxyHandler.handleRequest(httpServerExchange);
+            currentProxy().handler().handleRequest(httpServerExchange);
         } else {
             if(logger.isDebugEnabled()) logger.debug("SidecarRouterHandler.handleRequest ends  with skipping RouterHandler.");
             Handler.next(httpServerExchange, next);
