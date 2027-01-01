@@ -1,5 +1,9 @@
 package com.networknt.config;
 
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.DeserializationFeature;
+
+import java.math.BigDecimal;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -12,7 +16,13 @@ public final class PathPrefixConfig {
         if (value == null) return Map.of();
         if (value instanceof String json) {
             if (json.isBlank()) return Map.of();
-            value = JsonMapper.string2Map(json);
+            // Preserve decimal precision until we have checked that each limit is integral.
+            try {
+                value = JsonMapper.objectMapper.readerFor(Map.class)
+                        .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(json);
+            } catch (JacksonException e) {
+                throw new ConfigException(name + " must be a JSON object", e);
+            }
         }
         if (!(value instanceof Map<?, ?> entries)) {
             throw new ConfigException(name + " must be a map of path prefixes to limits");
@@ -28,13 +38,22 @@ public final class PathPrefixConfig {
             String entryName = name + "[" + prefix + "]";
             int limit;
             try {
-                limit = Config.loadIntegerValue(entryName, raw);
-            } catch (NumberFormatException e) {
+                limit = raw instanceof Number number ? exactInteger(number) : Config.loadIntegerValue(entryName, raw);
+            } catch (ArithmeticException | NumberFormatException e) {
                 throw new ConfigException(entryName + " must be a non-negative integer", e);
             }
             if (limit < 0) throw new ConfigException(name + " cannot be negative for " + prefix);
             limits.put(prefix, limit);
         });
         return Collections.unmodifiableMap(limits);
+    }
+
+    private static int exactInteger(Number number) {
+        if (number instanceof Integer value) return value;
+        if (number instanceof BigDecimal decimal) return decimal.intValueExact();
+        if (number instanceof Float || number instanceof Double) {
+            return BigDecimal.valueOf(number.doubleValue()).intValueExact();
+        }
+        return new BigDecimal(number.toString()).intValueExact();
     }
 }

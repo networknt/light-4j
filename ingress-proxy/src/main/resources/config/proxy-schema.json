@@ -88,7 +88,7 @@
     },
     "pathPrefixMaxConnectionRetries" : {
       "type" : "object",
-      "description" : "Longest matching path segment prefix overrides global and target retries. Zero disables retries.",
+      "description" : "Longest matching path segment prefix overrides global and target retries. Use integer literals from 0 to 2147483647. Zero disables retries.",
       "propertyNames" : {
         "pattern" : "^/"
       },
