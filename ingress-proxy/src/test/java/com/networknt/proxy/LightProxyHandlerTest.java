@@ -11,6 +11,43 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class LightProxyHandlerTest {
     @Test
+    void customProxyReusesItsSnapshotUntilItsOwnMapIsReplaced() {
+        Config config = Config.getInstance();
+        var defaults = ProxyConfig.load();
+        var values = new HashMap<>(defaults.getMappedConfig());
+        String name = "custom-proxy";
+        String otherName = "other-proxy";
+        String key = "pathPrefixMaxConnectionRetries";
+        try {
+            values.put(key, Map.of("/pay", 3));
+            config.putInConfigCache(name, new HashMap<>(values));
+            config.putInConfigCache(otherName, new HashMap<>(values));
+            var handler = new LightProxyHandler(name);
+            var other = new LightProxyHandler(otherName);
+            var first = handler.currentProxy();
+            var unchanged = other.currentProxy();
+            assertSame(first, handler.currentProxy());
+
+            config.putInConfigCache(name, new HashMap<>(values));
+            var refreshed = handler.currentProxy();
+            assertNotSame(first.handler(), refreshed.handler());
+            assertSame(refreshed, handler.currentProxy());
+
+            values.put(key, Map.of("/pay", 0));
+            config.putInConfigCache(name, values);
+            var changed = handler.currentProxy();
+            assertNotSame(refreshed.handler(), changed.handler());
+            assertEquals(0, changed.config().getPathPrefixMaxConnectionRetries().get("/pay"));
+            assertSame(changed, handler.currentProxy());
+            assertSame(unchanged, other.currentProxy());
+            assertSame(defaults, ProxyConfig.load());
+        } finally {
+            config.clearConfigCache(name);
+            config.clearConfigCache(otherName);
+        }
+    }
+
+    @Test
     void reloadsChangedAndRemovedLimitsAndRetriesFailedRebuilds() {
         Config config = Config.getInstance();
         String name = ProxyConfig.CONFIG_NAME;
