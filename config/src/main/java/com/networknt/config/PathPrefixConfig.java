@@ -19,7 +19,9 @@ public final class PathPrefixConfig {
             // Preserve decimal precision until we have checked that each limit is integral.
             try {
                 value = JsonMapper.objectMapper.readerFor(Map.class)
-                        .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS).readValue(json);
+                        .with(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                        .with(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .readValue(json);
             } catch (JacksonException e) {
                 throw new ConfigException(name + " must be a JSON object", e);
             }
