@@ -11,8 +11,9 @@ class PathPrefixConfigTest {
     @ParameterizedTest
     @ValueSource(strings = {"abc", "2147483648"})
     void identifiesInvalidRetryLimitAndPreservesCause(String value) {
+        var limits = Map.of("/pay", value);
         ConfigException error = assertThrows(ConfigException.class, () ->
-                PathPrefixConfig.nonNegativeLimits("pathPrefixMaxConnectionRetries", Map.of("/pay", value)));
+                PathPrefixConfig.nonNegativeLimits("pathPrefixMaxConnectionRetries", limits));
 
         assertTrue(error.getMessage().contains("pathPrefixMaxConnectionRetries[/pay]"));
         assertInstanceOf(NumberFormatException.class, error.getCause());
