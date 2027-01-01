@@ -21,6 +21,20 @@ class PathPrefixConfigTest {
                 PathPrefixConfig.nonNegativeLimits("limits", "{\"/pay\":1.0,\"/read\":1e0}"));
     }
 
+    @ParameterizedTest
+    @ValueSource(strings = {"{\"/pay\":0}garbage", "{\"/pay\":0} {\"/pay\":1}"})
+    void rejectsTrailingJsonContent(String json) {
+        var error = assertThrows(ConfigException.class,
+                () -> PathPrefixConfig.nonNegativeLimits("pathPrefixMaxConnectionRetries", json));
+        assertTrue(error.getMessage().contains("pathPrefixMaxConnectionRetries"));
+        assertNotNull(error.getCause());
+    }
+
+    @Test
+    void acceptsTrailingWhitespace() {
+        assertEquals(Map.of("/pay", 0), PathPrefixConfig.nonNegativeLimits("limits", "{\"/pay\":0} \n\t"));
+    }
+
     @Test
     void rejectsFractionsOverflowAndNonFiniteValues() {
         for (Object value : new Object[]{1.5, -1.0, Double.NaN, Double.POSITIVE_INFINITY, 2147483648L,
