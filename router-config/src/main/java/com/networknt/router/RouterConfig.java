@@ -234,7 +234,7 @@ public class RouterConfig {
             keyPattern = "^/",
             valueMinimum = 0,
             valueMaximum = Integer.MAX_VALUE,
-            description = "Longest matching path segment prefix overrides global and target retries. Zero disables retries.",
+            description = "Longest matching path segment prefix overrides global and target retries. Use integer literals from 0 to 2147483647. Zero disables retries.",
             valueType = Integer.class
     )
     Map<String, Integer> pathPrefixMaxConnectionRetries;
