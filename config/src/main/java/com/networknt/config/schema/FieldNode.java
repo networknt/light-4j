@@ -60,6 +60,9 @@ public class FieldNode {
     List<Map<String, Object>> examples;
 
     @JsonProperty
+    boolean required = true;
+
+    @JsonProperty
     List<String> requiredProperties;
 
     @JsonProperty
@@ -171,6 +174,11 @@ public class FieldNode {
     @JsonIgnore
     public List<Map<String, Object>> getExamples() {
         return examples == null ? List.of() : examples;
+    }
+
+    @JsonIgnore
+    public boolean isRequired() {
+        return required;
     }
 
     @JsonIgnore
@@ -347,6 +355,11 @@ public class FieldNode {
             return this;
         }
 
+        public Builder required(boolean required) {
+            this.node.required = required;
+            return this;
+        }
+
         public Builder requiredProperties(final String[] values) {
             this.node.requiredProperties = List.of(values);
             return this;
@@ -411,6 +424,12 @@ public class FieldNode {
 
         public Builder oneOf(final List<FieldNode> value) {
             this.node.refOneOf = value;
+            return this;
+        }
+
+        public Builder mapValueMaximum(long value) {
+            if (value != Long.MAX_VALUE)
+                this.node.maxInteger = Math.toIntExact(value);
             return this;
         }
 

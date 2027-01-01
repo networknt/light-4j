@@ -19,6 +19,18 @@ public @interface MapField {
      */
     String configFieldName();
 
+    /** Whether the map must appear in the root configuration object. */
+    boolean required() default true;
+
+    /** JSON Schema pattern for each map key. */
+    String keyPattern() default ConfigSchema.DEFAULT_STRING;
+
+    /** Inclusive minimum for numeric map values. */
+    int valueMinimum() default ConfigSchema.DEFAULT_MIN_INT;
+
+    /** Inclusive integer map value limit. Long.MAX_VALUE leaves Integer.MAX_VALUE available as an explicit bound. */
+    long valueMaximum() default Long.MAX_VALUE;
+
     /**
      * The default json map value of the field.
      *

@@ -86,6 +86,18 @@
       "default" : 3,
       "format" : "int32"
     },
+    "pathPrefixMaxConnectionRetries" : {
+      "type" : "object",
+      "description" : "Longest matching path segment prefix overrides global and target retries. Use integer literals from 0 to 2147483647. Zero disables retries.",
+      "propertyNames" : {
+        "pattern" : "^/"
+      },
+      "additionalProperties" : {
+        "type" : "integer",
+        "minimum" : 0,
+        "maximum" : 2147483647
+      }
+    },
     "maxQueueSize" : {
       "type" : "integer",
       "description" : "The max queue size for the requests if there is no connection to the downstream API in the connection pool.\nThe default value is 0 that means there is queued requests. As we have maxConnectionRetries, there is no\nneed to use the request queue to increase the memory usage. It should only be used when you see 503 errors\nin the log after maxConnectionRetries to accommodate slow backend API.\n",

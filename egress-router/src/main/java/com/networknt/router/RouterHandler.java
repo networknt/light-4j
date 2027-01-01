@@ -21,6 +21,7 @@ import com.networknt.client.Http2Client;
 import com.networknt.client.ssl.TLSConfig;
 import com.networknt.config.Config;
 import com.networknt.handler.ProxyHandler;
+import com.networknt.handler.ReloadableProxy;
 import com.networknt.httpstring.AttachmentConstants;
 import com.networknt.metrics.AbstractMetricsHandler;
 import io.undertow.UndertowOptions;
@@ -45,42 +46,36 @@ import static io.undertow.client.http.HttpClientProvider.DISABLE_HTTPS_ENDPOINT_
  */
 public class RouterHandler implements HttpHandler {
     private static final Logger logger = LoggerFactory.getLogger(RouterHandler.class);
-    private volatile RouterConfig config;
+    private final ReloadableProxy<RouterConfig> proxy;
 
+    // Retained for subclasses that access the last successfully built handler directly.
     protected volatile ProxyHandler proxyHandler;
     protected volatile AbstractMetricsHandler metricsHandler;
 
     public RouterHandler() {
-        config = RouterConfig.load();
-        buildProxy();
+        proxy = new ReloadableProxy<>(RouterConfig::load, this::buildProxy);
+    }
+
+    protected final ReloadableProxy.Snapshot<RouterConfig> currentProxy() {
+        return proxy.current();
     }
 
     @Override
     public void handleRequest(HttpServerExchange exchange) throws Exception {
         if(logger.isDebugEnabled()) logger.debug("RouterHandler.handleRequest starts.");
-        RouterConfig newConfig = RouterConfig.load();
-        if(newConfig != config) {
-            synchronized (this) {
-                newConfig = RouterConfig.load();
-                if(newConfig != config) {
-                    config = newConfig;
-                    buildProxy();
-                    if(logger.isInfoEnabled()) logger.info("RouterHandler is reloaded.");
-                }
-            }
-        }
-
+        var snapshot = currentProxy();
+        RouterConfig config = snapshot.config();
         if(metricsHandler == null) metricsHandler = AbstractMetricsHandler.lookupMetricsHandler();
         if(metricsHandler != null) {
             exchange.putAttachment(AttachmentConstants.METRICS_HANDLER, metricsHandler);
             exchange.putAttachment(AttachmentConstants.DOWNSTREAM_METRICS_NAME, config.getMetricsName());
             exchange.putAttachment(AttachmentConstants.DOWNSTREAM_METRICS_START, System.nanoTime());
         }
-        proxyHandler.handleRequest(exchange);
+        snapshot.handler().handleRequest(exchange);
         if(logger.isDebugEnabled()) logger.debug("RouterHandler.handleRequest ends.");
     }
 
-    private void buildProxy() {
+    private ProxyHandler buildProxy(RouterConfig config) {
         ClientConfig clientConfig = ClientConfig.get();
         Map<String, Object> tlsMap = clientConfig.getTlsConfig();
         // disable the hostname verification based on the config. We need to do it here as the LoadBalancingRouterProxyClient uses the Undertow HttpClient.
@@ -96,9 +91,10 @@ public class RouterHandler implements HttpHandler {
         } else {
             client.setOptionMap(OptionMap.EMPTY);
         }
-        proxyHandler = ProxyHandler.builder()
+        ProxyHandler replacement = ProxyHandler.builder()
                 .setProxyClient(client)
                 .setMaxConnectionRetries(config.getMaxConnectionRetries())
+                .setPathPrefixMaxConnectionRetries(config.getPathPrefixMaxConnectionRetries())
                 .setMaxQueueSize(config.getMaxQueueSize())
                 .setMaxRequestTime(config.getMaxRequestTime())
                 .setPathPrefixMaxRequestTime(config.getPathPrefixMaxRequestTime())
@@ -117,6 +113,9 @@ public class RouterHandler implements HttpHandler {
                 .setNext(ResponseCodeHandler.HANDLE_404)
                 .build();
         if(config.isMetricsInjection()) metricsHandler = AbstractMetricsHandler.lookupMetricsHandler();
+        if (proxyHandler != null) logger.info("RouterHandler is reloaded.");
+        proxyHandler = replacement;
+        return replacement;
     }
 
 }
