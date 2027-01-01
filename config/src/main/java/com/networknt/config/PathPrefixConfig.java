@@ -25,7 +25,13 @@ public final class PathPrefixConfig {
             if (raw instanceof String text && text.isBlank()) {
                 throw new ConfigException(name + " requires a limit for " + prefix);
             }
-            int limit = Config.loadIntegerValue(name + "[" + prefix + "]", raw);
+            String entryName = name + "[" + prefix + "]";
+            int limit;
+            try {
+                limit = Config.loadIntegerValue(entryName, raw);
+            } catch (NumberFormatException e) {
+                throw new ConfigException(entryName + " must be a non-negative integer", e);
+            }
             if (limit < 0) throw new ConfigException(name + " cannot be negative for " + prefix);
             limits.put(prefix, limit);
         });
