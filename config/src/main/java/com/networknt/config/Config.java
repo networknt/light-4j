@@ -17,9 +17,6 @@
 package com.networknt.config;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.SerializationFeature;
-import com.fasterxml.jackson.datatype.jdk8.Jdk8Module;
-import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 import com.networknt.config.yml.ConfigLoaderConstructor;
 import com.networknt.config.yml.DecryptConstructor;
 import com.networknt.config.yml.YmlConstants;
@@ -55,6 +52,11 @@ public abstract class Config {
     /** Constant for the configuration directory property name */
     public static final String LIGHT_4J_CONFIG_DIR = "light-4j-config-dir";
 
+    private static final String CONFIG_EXT_YML = ".yml";
+    private static final String CONFIG_EXT_YAML = ".yaml";
+    private static final String CONFIG_EXT_JSON = ".json";
+    /** Each extension is searched across all locations before trying the next extension. */
+    public static final List<String> FILE_EXTENSIONS = List.of(CONFIG_EXT_YML, CONFIG_EXT_YAML, CONFIG_EXT_JSON);
 
     /** Default constructor for Config */
     protected Config() {
@@ -142,10 +144,6 @@ public abstract class Config {
 
     private static abstract class AbstractConfigImpl extends Config {
         static final String CONFIG_NAME = "config";
-        static final String CONFIG_EXT_JSON = ".json";
-        static final String CONFIG_EXT_YAML = ".yaml";
-        static final String CONFIG_EXT_YML = ".yml";
-        static final String[] configExtensionsOrdered = {CONFIG_EXT_YML, CONFIG_EXT_YAML, CONFIG_EXT_JSON};
         static final Logger logger = LoggerFactory.getLogger(NoneDecryptedConfigImpl.class);
         public final String[] EXTERNALIZED_PROPERTY_DIR = System.getProperty(LIGHT_4J_CONFIG_DIR, "").split(File.pathSeparator);
         private volatile ConfigLoader configLoader;
@@ -292,13 +290,7 @@ public abstract class Config {
         }
 
         // An instance of Jackson ObjectMapper that can be used anywhere else for Json.
-        final static ObjectMapper mapper = new ObjectMapper();
-
-        static {
-            mapper.registerModule(new JavaTimeModule());
-            mapper.registerModule(new Jdk8Module());
-            mapper.configure(SerializationFeature.WRITE_DATES_AS_TIMESTAMPS, false);
-        }
+        static final ObjectMapper mapper = Jackson2Defaults.newConfigMapper();
 
         public AbstractConfigImpl() {
             configLoaderClass = getConfigLoaderClass();
@@ -595,7 +587,7 @@ public abstract class Config {
 
         private <T> Object loadObjectConfig(String configName, Class<T> clazz, String path) {
             Object config;
-            for (String extension : configExtensionsOrdered) {
+            for (String extension : FILE_EXTENSIONS) {
                 config = loadSpecificConfigFileAsObject(configName, extension, clazz, path);
                 if (config != null) return config;
             }
@@ -631,7 +623,7 @@ public abstract class Config {
 
         private Map<String, Object> loadMapConfig(String configName, String path) {
             Map<String, Object> config;
-            for (String extension : configExtensionsOrdered) {
+            for (String extension : FILE_EXTENSIONS) {
                 config = loadSpecificConfigFileAsMap(configName, extension, path);
                 if (config != null) return config;
             }
@@ -742,7 +734,7 @@ public abstract class Config {
             Yaml yml = new Yaml();  // The caller is synced, so it is thread safe here.
 
             Map<String, Object> config = null;
-            for (String extension : configExtensionsOrdered) {
+            for (String extension : FILE_EXTENSIONS) {
                 String ymlFilename = CONFIG_NAME + extension;
                 try (InputStream inStream = getConfigStream(ymlFilename, "")) {
                     if (inStream != null) {

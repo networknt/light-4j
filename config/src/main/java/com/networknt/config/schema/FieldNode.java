@@ -428,6 +428,12 @@ public class FieldNode {
             return this;
         }
 
+        public Builder mapValueMaximum(long value) {
+            if (value != Long.MAX_VALUE)
+                this.node.maxInteger = Math.toIntExact(value);
+            return this;
+        }
+
         public Builder max(final Integer value) {
             if (!value.equals(ConfigSchema.DEFAULT_MAX_INT))
                 this.node.maxInteger = value;

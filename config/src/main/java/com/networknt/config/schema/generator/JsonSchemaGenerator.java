@@ -158,6 +158,7 @@ public class JsonSchemaGenerator extends Generator {
         annotatedField.getPattern().ifPresent(pattern -> props.put("propertyNames", Map.of(PATTERN_KEY, pattern)));
         var additionalProps = buildNestedJsonProperties(annotatedField);
         annotatedField.getMinInteger().ifPresent(minimum -> additionalProps.put(MINIMUM_KEY, minimum));
+        annotatedField.getMaxInteger().ifPresent(maximum -> additionalProps.put(MAXIMUM_KEY, maximum));
         if (!annotatedField.getRequiredProperties().isEmpty())
             additionalProps.put(REQUIRED_KEY, annotatedField.getRequiredProperties());
         props.put(ADDITIONAL_PROPERTIES_KEY, additionalProps);

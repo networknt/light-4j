@@ -28,6 +28,9 @@ public @interface MapField {
     /** Inclusive minimum for numeric map values. */
     int valueMinimum() default ConfigSchema.DEFAULT_MIN_INT;
 
+    /** Inclusive integer map value limit. Long.MAX_VALUE leaves Integer.MAX_VALUE available as an explicit bound. */
+    long valueMaximum() default Long.MAX_VALUE;
+
     /**
      * The default json map value of the field.
      *

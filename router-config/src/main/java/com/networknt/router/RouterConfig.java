@@ -233,6 +233,7 @@ public class RouterConfig {
             required = false,
             keyPattern = "^/",
             valueMinimum = 0,
+            valueMaximum = Integer.MAX_VALUE,
             description = "Longest matching path segment prefix overrides global and target retries. Zero disables retries.",
             valueType = Integer.class
     )

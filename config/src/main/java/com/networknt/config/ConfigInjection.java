@@ -21,10 +21,7 @@ import com.networknt.decrypt.Decryptor;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * This class has a public method called getInjectValue which is used to generate
@@ -64,12 +61,6 @@ public class ConfigInjection {
 
     private static final Map<String, Object> exclusionMap = Config.getInstance().getJsonMapConfig(SCALABLE_CONFIG);
 
-    // Define the injection pattern which represents the injection points
-    // Consume an empty object default inside the placeholder so string overrides do not retain a trailing brace.
-    private static final Pattern pattern = Pattern.compile("\\$\\{(.*?(?::\\{\\})?)\\}");
-
-    private static final String[] trueArray = {"y", "Y", "yes", "Yes", "YES", "true", "True", "TRUE", "on", "On", "ON"};
-    private static final String[] falseArray = {"n", "N", "no", "No", "NO", "false", "False", "FALSE", "off", "Off", "OFF"};
     private static final Decryptor decryptor = DecryptConstructor.getInstance().getDecryptor();
 
     private static volatile Map<String, Object> decryptedValueMap;
@@ -144,24 +135,8 @@ public class ConfigInjection {
      * @return The object with injected values
      */
     public static Object getInjectValue(String string, boolean decrypt) {
-        Matcher m = pattern.matcher(string);
-        StringBuffer sb = new StringBuffer();
-        // Parse the content inside pattern "${}" when this pattern is found
-        while (m.find()) {
-            // Get parsing result
-            Object value = getValue(m.group(1), decrypt);
-            // Return directly when the parsing result don't need to be cast to String
-            if (!(value instanceof String)) {
-                return value;
-            }
-            String valueStr = (String)value;
-            if(valueStr.contains("\\$")) {
-                m.appendReplacement(sb, (String)value);
-            } else {
-                m.appendReplacement(sb, Matcher.quoteReplacement((String)value));
-            }
-        }
-        return m.appendTail(sb).toString();
+        return ConfigSubstitution.expand(string, key -> lookup(key, decrypt),
+                () -> Boolean.TRUE.equals(exclusionMap.get(ALLOW_DEFAULT_EMPTY)));
     }
 
     // Return the list of exclusion files list which includes the names of config files that shouldn't be injected
@@ -198,7 +173,7 @@ public class ConfigInjection {
             // only if the flag is set to false, then don't convert.
             return input;
         }
-        return input.replaceAll("[^A-Za-z0-9]", "_").toUpperCase(Locale.ROOT);
+        return ConfigSubstitution.environmentName(input);
     }
 
     /**
@@ -212,165 +187,22 @@ public class ConfigInjection {
         Object decryptedEnvValue;
         //checking if the value put in env is encrypted. If yes then decrypting it.
         if (envVal != null && envVal.trim().startsWith(Decryptor.CRYPT_PREFIX)) {
-            decryptedEnvValue = typeCast(decryptor.decrypt(envVal));
+            decryptedEnvValue = ConfigSubstitution.typeCast(decryptor.decrypt(envVal));
         }else
             decryptedEnvValue = envVal;
         return decryptedEnvValue;
     }
 
 
-    // Method used to parse the content inside pattern "${}"
-    private static Object getValue(String content, boolean decrypt) {
-        InjectionPattern injectionPattern = getInjectionPattern(content);
-        Object value = null;
-        if (injectionPattern != null) {
-            // Flag to validate whether the environment or values.yml contains the corresponding field
-            boolean containsField = false;
-            // Use key of injectionPattern to get value from both environment variables and "values.yaml"
-            String envValString = System.getenv(convertEnvVars(injectionPattern.getKey()));
-
-            Object envValue;
-            Object fileValue;
-            if(decrypt) {
-                envValue = decryptEnvValue(decryptor, envValString);
-                fileValue = (decryptedValueMap != null) ? decryptedValueMap.get(injectionPattern.getKey()) : null;
-                // Skip none validation to inject null or empty string directly when the corresponding field is presented in value.yml or environment
-                if ((decryptedValueMap != null && decryptedValueMap.containsKey(injectionPattern.getKey())) ||
-                        (System.getenv() != null && System.getenv().containsKey(injectionPattern.getKey()))) {
-                    containsField = true;
-                }
-            } else {
-                envValue = envValString;
-                fileValue = (undecryptedValueMap != null) ? undecryptedValueMap.get(injectionPattern.getKey()) : null;
-                // Skip none validation to inject null or empty string directly when the corresponding field is presented in value.yml or environment
-                if ((undecryptedValueMap != null && undecryptedValueMap.containsKey(injectionPattern.getKey())) ||
-                        (System.getenv() != null && System.getenv().containsKey(injectionPattern.getKey()))) {
-                    containsField = true;
-                }
-            }
-            // Return different value from different sources based on injection order defined before
-            if ((INJECTION_ORDER_CODE.equals("2") && envValue != null) || (INJECTION_ORDER_CODE.equals("1") && fileValue == null)) {
-                value = envValue;
-            } else {
-                value = fileValue;
-            }
-            // Return default value when no matched value found from environment variables and "values.yaml"
-            if (value == null && !containsField) {
-                value = typeCast(injectionPattern.getDefaultValue());
-                // Throw exception when error text provided
-                if (value == null || value.equals("")) {
-                    String error_text = injectionPattern.getErrorText();
-                    if (error_text != null && !error_text.isEmpty()) {
-                        throw new ConfigException(error_text);
-                    }
-                    // Throw exception when no parsing result found
-                    if (exclusionMap.get(ALLOW_DEFAULT_EMPTY)== null || !(Boolean)exclusionMap.get(ALLOW_DEFAULT_EMPTY)) {
-                        throw new ConfigException("\"${" + content + "}\" appears in config file cannot be expanded");
-                    }
-                }
-            }
+    private static Object lookup(String key, boolean decrypt) {
+        String raw = System.getenv(convertEnvVars(key));
+        Object env = decrypt ? decryptEnvValue(decryptor, raw) : raw;
+        Map<String, Object> values = decrypt ? decryptedValueMap : undecryptedValueMap;
+        Object file = values == null ? null : values.get(key);
+        Object value = ConfigSubstitution.preferEnvironment(INJECTION_ORDER_CODE, env, file) ? env : file;
+        if (value != null || (values != null && values.containsKey(key)) || System.getenv().containsKey(key)) {
+            return value;
         }
-        return value;
-    }
-
-    // Get instance of InjectionPattern based on the contents inside pattern "${}"
-    private static InjectionPattern getInjectionPattern(String contents) {
-        if (contents == null || contents.trim().isEmpty()) {
-            return null;
-        }
-        InjectionPattern injectionPattern = new InjectionPattern();
-        contents = contents.trim();
-        // Retrieve key, default value and error text
-        String[] array = contents.split(":", 2);
-        array[0] = array[0].trim();
-        if (array[0].isEmpty()) {
-            return null;
-        }
-        // Set key of the injectionPattern
-        injectionPattern.setKey(array[0]);
-        if (array.length == 2) {
-            // Adding space after colon is enabled, so trim is needed
-            array[1] = array[1].trim();
-            // Set error text
-            if (array[1].startsWith("?")) {
-                injectionPattern.setErrorText(array[1].substring(1));
-            } else if (array[1].startsWith("$")) {
-                // Skip this injection when "$" is only character found after the ":"
-                if (array[1].length() == 1) {
-                    injectionPattern.setDefaultValue("\\$\\{" + array[0] + "\\}");
-                    // Otherwise, treat as a default value
-                    // Add "\\" since $ is a special character
-                } else {
-                    injectionPattern.setDefaultValue("\\" + array[1]);
-                }
-                // Set default value
-            } else {
-                injectionPattern.setDefaultValue(array[1]);
-            }
-        }
-        return injectionPattern;
-    }
-
-    /**
-     * Wrap the contents inside the pattern ${} into a private class which contains
-     * three fields: key, defaultValue and errorText
-     */
-    private static class InjectionPattern {
-        private String key;
-        private String defaultValue;
-        private String errorText;
-
-        public String getErrorText() {
-            return errorText;
-        }
-
-        public void setErrorText(String errorTest) {
-            this.errorText = errorTest;
-        }
-
-        public String getDefaultValue() {
-            return defaultValue;
-        }
-
-        public void setDefaultValue(String defaultValue) {
-            this.defaultValue = defaultValue;
-        }
-
-        public String getKey() {
-            return key;
-        }
-
-        public void setKey(String key) {
-            this.key = key;
-        }
-    }
-
-    // Method used to cast string into int, double or boolean
-    private static Object typeCast(String str) {
-        if (str == null || str.isEmpty()) {
-            return null;
-        }
-        // Try to cast to boolean true
-        for (String trueString : trueArray) {
-            if (trueString.equals(str)) {
-                return true;
-            }
-        }
-        // Try to cast to boolean false
-        for (String falseString : falseArray) {
-            if (falseString.equals(str)) {
-                return false;
-            }
-        }
-        // Strings that cannot cast to int or double are treated as string
-        try {
-            return Integer.parseInt(str);
-        } catch (Exception e1) {
-            try {
-                return Double.parseDouble(str);
-            } catch (Exception e2) {
-                return str;
-            }
-        }
+        return ConfigSubstitution.Missing.VALUE;
     }
 }

@@ -38,7 +38,7 @@ class MetadataParserTest {
                 import com.networknt.config.schema.*;
                 class ArrayUnions {
                     @MapField(configFieldName="limits", required=false, keyPattern="^/",
-                              valueType=Integer.class, valueMinimum=0)
+                              valueType=Integer.class, valueMinimum=0, valueMaximum=Integer.MAX_VALUE)
                     Object limits;
                     %s
                 }
@@ -50,6 +50,7 @@ class MetadataParserTest {
         var values = limits.path("additionalProperties");
         assertEquals("integer", values.path("type").asText());
         assertEquals(0, values.path("minimum").asInt(-1));
+        assertEquals(Integer.MAX_VALUE, values.path("maximum").asInt(-1));
 
         var mixed = compile(source.formatted(
                 "@MapField(configFieldName=\"other\", valueType=Integer.class) Object other;")).schema;
@@ -59,6 +60,7 @@ class MetadataParserTest {
         var other = mixed.path("properties").path("other");
         assertFalse(other.has("propertyNames"));
         assertFalse(other.path("additionalProperties").has("minimum"));
+        assertFalse(other.path("additionalProperties").has("maximum"));
     }
 
     @Test
