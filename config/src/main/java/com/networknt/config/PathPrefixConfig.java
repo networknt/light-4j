@@ -32,20 +32,24 @@ public final class PathPrefixConfig {
             if (!(key instanceof String prefix) || !prefix.startsWith("/")) {
                 throw new ConfigException(name + " requires a path prefix starting with /");
             }
-            if (raw instanceof String text && text.isBlank()) {
-                throw new ConfigException(name + " requires a limit for " + prefix);
-            }
-            String entryName = name + "[" + prefix + "]";
-            int limit;
-            try {
-                limit = raw instanceof Number number ? exactInteger(number) : Config.loadIntegerValue(entryName, raw);
-            } catch (ArithmeticException | NumberFormatException e) {
-                throw new ConfigException(entryName + " must be a non-negative integer", e);
-            }
-            if (limit < 0) throw new ConfigException(name + " cannot be negative for " + prefix);
-            limits.put(prefix, limit);
+            limits.put(prefix, parseLimit(name, prefix, raw));
         });
         return Collections.unmodifiableMap(limits);
+    }
+
+    private static int parseLimit(String name, String prefix, Object raw) {
+        if (raw instanceof String text && text.isBlank()) {
+            throw new ConfigException(name + " requires a limit for " + prefix);
+        }
+        String entryName = name + "[" + prefix + "]";
+        int limit;
+        try {
+            limit = raw instanceof Number number ? exactInteger(number) : Config.loadIntegerValue(entryName, raw);
+        } catch (ArithmeticException | NumberFormatException e) {
+            throw new ConfigException(entryName + " must be a non-negative integer", e);
+        }
+        if (limit < 0) throw new ConfigException(name + " cannot be negative for " + prefix);
+        return limit;
     }
 
     private static int exactInteger(Number number) {
