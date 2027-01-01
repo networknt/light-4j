@@ -73,7 +73,10 @@ public class LightProxyHandler implements HttpHandler {
      * @param configName config name
      */
     public LightProxyHandler(String configName) {
-        proxy = new ReloadableProxy<>(() -> ProxyConfig.load(configName), this::buildProxy);
+        // Custom names do not share ProxyConfig's singleton. The cache replaces the map on reload.
+        proxy = new ReloadableProxy<>(() -> ProxyConfig.load(configName),
+                config -> config.getMappedConfig() == Config.getInstance().getJsonMapConfig(configName),
+                this::buildProxy);
     }
 
     ReloadableProxy.Snapshot<ProxyConfig> currentProxy() {
